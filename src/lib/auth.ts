@@ -2,6 +2,8 @@ import {userEntitlements} from '@/db/entitlements';
 import {hasEntitlement,type WorkspaceEntitlement} from './entitlements';
 import {randomBytes,randomUUID,scrypt as derive,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
 import {cookies} from 'next/headers';
+import fs from 'node:fs';
+import path from 'node:path';
 import {db} from '@/db/connection';
 import {checkLocalMutation} from './api';
 import type {AuthUser} from './auth-types';
@@ -14,14 +16,51 @@ interface UserRow {id:string;username:string;password_hash:string;role:'Admin'|'
 const dto=(u:UserRow):AuthUser=>({id:u.id,username:u.username,role:u.role,group:u.group_name,mustChangePassword:!!u.must_change,active:!!u.active,entitlements:userEntitlements(u.id,u.role)});
 export const tokenHash=(s:string)=>createHash('sha256').update(s).digest('hex');
 export function authAudit(actor:AuthUser|null,action:string,target:string|null,detail=''){db().prepare('INSERT INTO auth_audit(at,actor_id,actor_username,action,target_id,detail) VALUES (?,?,?,?,?,?)').run(new Date().toISOString(),actor?.id??null,actor?.username??null,action,target,detail);}
-export function initializeAuth(){
- if(db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())return;
- const salt=randomBytes(16).toString('hex');const hash='scrypt$'+salt+'$'+scryptSync('123456',salt,64,options).toString('hex');
+const LEGACY_DEFAULT_PASSWORD='123456';
+export function bootstrapSecretPath(){const file=process.env.ADDRESS_DB_PATH||path.join(process.cwd(),'data','address.db');return file===':memory:'?null:path.join(path.dirname(path.resolve(file)),'admin-bootstrap-password.txt');}
+function bootstrapPassword(){const supplied=process.env.MWTSI_BOOTSTRAP_ADMIN_PASSWORD;if(supplied===undefined||supplied==='')return {password:randomBytes(18).toString('base64url'),supplied:false};validatePassword(supplied);return {password:supplied,supplied:true};}
+const hashSync=(password:string)=>{const salt=randomBytes(16).toString('hex');return 'scrypt$'+salt+'$'+scryptSync(password,salt,64,options).toString('hex');};
+function matchesSync(password:string,hash:string){const [,salt,hex]=hash.split('$');if(!salt||!hex)return false;const key=scryptSync(password,salt,64,options);const expected=Buffer.from(hex,'hex');return expected.length===key.length&&timingSafeEqual(expected,key);}
+function publishBootstrapSecret(username:string,secret:{password:string;supplied:boolean}){
+ if(secret.supplied){console.warn(`[auth] Admin "${username}" requires a password change; its one-time password is MWTSI_BOOTSTRAP_ADMIN_PASSWORD.`);return;}
+ const file=bootstrapSecretPath();
+ if(!file){console.warn(`[auth] One-time password for Admin "${username}": ${secret.password} (change it at first sign-in).`);return;}
+ fs.writeFileSync(file,`username: ${username}\npassword: ${secret.password}\n`,{mode:0o600});fs.chmodSync(file,0o600);
+ console.warn(`[auth] One-time password for Admin "${username}" written to ${file} (owner-only). Sign in and change it; the file is removed after the change.`);
+}
+export function removeBootstrapSecret(username:string){const file=bootstrapSecretPath();if(!file)return;try{const owner=/^username: (.*)$/m.exec(fs.readFileSync(file,'utf8'))?.[1];if(owner?.toLowerCase()===username.toLowerCase())fs.rmSync(file,{force:true});}catch{}}
+function retireLegacyDefaultPassword(){
+ if(db().prepare("SELECT value FROM metadata WHERE key='auth-default-password-retired'").get())return;
  db().transaction(()=>{
+  if(db().prepare("SELECT value FROM metadata WHERE key='auth-default-password-retired'").get())return;
+  const rows=db().prepare("SELECT id,username,password_hash FROM auth_users WHERE role='Admin' AND must_change=1").all() as Pick<UserRow,'id'|'username'|'password_hash'>[];
+  for(const row of rows){if(!matchesSync(LEGACY_DEFAULT_PASSWORD,row.password_hash))continue;const secret=bootstrapPassword();
+   db().prepare('UPDATE auth_users SET password_hash=? WHERE id=?').run(hashSync(secret.password),row.id);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(row.id);
+   authAudit(null,'DEFAULT_PASSWORD_RETIRED',row.id);publishBootstrapSecret(row.username,secret);}
+  db().prepare("INSERT INTO metadata(key,value) VALUES ('auth-default-password-retired','1')").run();
+ }).immediate();
+}
+export function initializeAuth(){
+ if(!db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())db().transaction(()=>{
   if(db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())return;
-  db().prepare('INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(randomUUID(),'admin',hash,'Admin',new Date().toISOString());
+  const secret=bootstrapPassword(),id=randomUUID();
+  db().prepare('INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(id,'admin',hashSync(secret.password),'Admin',new Date().toISOString());
   db().prepare("INSERT INTO metadata(key,value) VALUES ('auth-initialized','1')").run();
- })();
+  db().prepare("INSERT OR IGNORE INTO metadata(key,value) VALUES ('auth-default-password-retired','1')").run();
+  authAudit(null,'BOOTSTRAP_ADMIN_CREATED',id);publishBootstrapSecret('admin',secret);
+ }).immediate();
+ retireLegacyDefaultPassword();
+}
+export function resetAdminBootstrap(username='admin'){
+ const name=username.trim().toLowerCase();if(!/^[a-z0-9._-]{1,64}$/.test(name))throw new AccessError('Usernames accept 1-64 letters, numbers, dots, underscores or hyphens',400);
+ initializeAuth();const password=randomBytes(18).toString('base64url');
+ db().transaction(()=>{
+  const row=db().prepare('SELECT id FROM auth_users WHERE username=? COLLATE NOCASE').get(name) as {id:string}|undefined;const id=row?.id??randomUUID();
+  if(row)db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',group_name=NULL,must_change=1,active=1 WHERE id=?").run(hashSync(password),id);
+  else db().prepare("INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,'Admin',?)").run(id,name,hashSync(password),new Date().toISOString());
+  db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(id);db().prepare('DELETE FROM auth_login_attempts WHERE username=?').run(name);authAudit(null,'ADMIN_RESET_BY_CLI',id);
+ }).immediate();
+ return {username:name,password};
 }
 export function validatePassword(value:unknown):asserts value is string {if(typeof value!=='string'||value.length<12||value.length>128)throw new AccessError('Use a password of 12 to 128 characters',400);}
 export async function hashPassword(password:string){const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64,options) as Buffer;return 'scrypt$'+salt+'$'+key.toString('hex');}
@@ -58,7 +97,8 @@ export function withAuth<R extends Request,C>(handler:(request:R,context:C,user:
  };}
 export async function changePassword(user:AuthUser,current:unknown,password:unknown){validatePassword(password);if(typeof current!=='string'||current.length>128)throw new AccessError('Current password is incorrect',400);const row=db().prepare('SELECT * FROM auth_users WHERE id=?').get(user.id) as UserRow;
  if(!await matches(current,row.password_hash))throw new AccessError('Current password is incorrect',400);if(await matches(password,row.password_hash))throw new AccessError('Choose a different password',400);const hash=await hashPassword(password);
- return db().transaction(()=>{const changed=db().prepare('UPDATE auth_users SET password_hash=?,must_change=0 WHERE id=? AND password_hash=? AND active=1').run(hash,user.id,row.password_hash);if(!changed.changes)throw new AccessError('Account changed. Sign in again.',409);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);authAudit(user,'PASSWORD_CHANGED',user.id);return issueSession(user.id);})();
+ const session=db().transaction(()=>{const changed=db().prepare('UPDATE auth_users SET password_hash=?,must_change=0 WHERE id=? AND password_hash=? AND active=1').run(hash,user.id,row.password_hash);if(!changed.changes)throw new AccessError('Account changed. Sign in again.',409);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);authAudit(user,'PASSWORD_CHANGED',user.id);return issueSession(user.id);})();
+ removeBootstrapSecret(row.username);return session;
 }
 
 export function withEntitlement<R extends Request,C>(handler:(request:R,context:C,user:AuthUser)=>Promise<Response>,key:WorkspaceEntitlement){return withAuth(handler,false,false,key);}
