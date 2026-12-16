@@ -3,7 +3,7 @@ import {cookies} from 'next/headers';
 import {db} from '../src/db/connection';
 import {AuthUser} from '../src/lib/auth-types';
 import {issueSession,sessionUser,initializeAuth,login,tokenHash,bootstrapSecretPath,resetAdminBootstrap} from '../src/lib/auth';
-import {existsSync,readFileSync,statSync} from 'node:fs';
+import {existsSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {scryptSync} from 'node:crypto';
 import {saveUser} from '../src/db/users';
 import {createGroups} from '../src/db/groups';
@@ -40,7 +40,7 @@ it('never accepts the legacy 123456 default on a new database and writes an owne
 });
 it('bootstraps admin only once, challenges first login and blocks data until password changes',async()=>{
  db().prepare('UPDATE auth_users SET must_change=1 WHERE id=?').run(admin.id);const response=await signIn(req('/api/auth/login',{username:'admin',password:bootstrap}));expect(response.status).toBe(200);expect((await response.json()).user.mustChangePassword).toBe(true);expect(response.headers.get('Set-Cookie')).toContain('HttpOnly; SameSite=Strict');const token=response.headers.get('Set-Cookie')!.match(/mwtsi-session=([^;]+)/)![1];cookie(token);expect((await batches()).status).toBe(403);expect((await users()).status).toBe(403);
- expect((await password(req('/api/auth/password',{currentPassword:bootstrap,password:'short'}))).status).toBe(400);
+ expect((await password(req('/api/auth/password',{currentPassword:bootstrap,password:'short'}))).status).toBe(400);expect((await password(req('/api/auth/password',{currentPassword:'wrong-current-password',password:SECRET}))).status).toBe(400);expect(existsSync(bootstrapSecretPath()!)).toBe(true);writeFileSync(bootstrapSecretPath()!,bootstrapFile().replace(/\n/g,'\r\n'));
  const changed=await password(req('/api/auth/password',{currentPassword:bootstrap,password:SECRET}));expect(changed.status).toBe(200);expect(existsSync(bootstrapSecretPath()!)).toBe(false);expect(sessionUser(token)).toBeNull();const fresh=changed.headers.get('Set-Cookie')!.match(/mwtsi-session=([^;]+)/)![1];expect(sessionUser(fresh)?.mustChangePassword).toBe(false);cookie(fresh);expect((await batches()).status).toBe(200);await expect(login('admin','123456')).rejects.toThrow('Invalid username');await expect(login('admin',bootstrap)).rejects.toThrow('Invalid username');initializeAuth();expect(sessionUser(fresh)?.mustChangePassword).toBe(false);const stored=db().prepare('SELECT password_hash FROM auth_users WHERE id=?').get(admin.id) as {password_hash:string};expect(stored.password_hash).not.toContain(SECRET);expect(stored.password_hash).not.toContain('123456');
 });
 it('retires an unchanged legacy 123456 Admin password on upgrade and revokes its sessions',async()=>{
