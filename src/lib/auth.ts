@@ -2,6 +2,7 @@ import {userEntitlements} from '@/db/entitlements';
 import {hasEntitlement,type WorkspaceEntitlement} from './entitlements';
 import {randomBytes,randomUUID,scrypt as derive,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
 import {cookies} from 'next/headers';
+import {isIP} from 'node:net';
 import {db} from '@/db/connection';
 import {checkLocalMutation} from './api';
 import type {AuthUser} from './auth-types';
@@ -31,21 +32,49 @@ export function sessionUser(token:string|undefined){initializeAuth();if(!token||
 export function activeUser(id:string){const row=db().prepare('SELECT * FROM auth_users WHERE id=? AND active=1').get(id) as UserRow|undefined;return row?dto(row):null;}
 export function assertEntitlement(user:AuthUser,key:WorkspaceEntitlement){if(!hasEntitlement(user,key))throw new AccessError('Workspace entitlement required: '+key);}
 export async function currentUser(){return sessionUser((await cookies()).get(SESSION_COOKIE)?.value);}
-export async function login(username:unknown,password:unknown){
+const LOGIN_WINDOW_MS=15*60*1000,CLIENT_FAILURE_LIMIT=5,USERNAME_FAILURE_LIMIT=50,KNOWN_CLIENT_MS=30*24*60*60*1000;
+const UNIDENTIFIED_CLIENT='unidentified',PEER_ADDRESS_HEADER='x-mwtsi-peer-address',PEER_ADDRESS_HOOK=Symbol.for('mwtsi.peer-address-hook');
+// Canonical form so differently spelled IPv6 addresses (and IPv4-mapped IPv6) compare equal.
+const ipAddress=(value:string|null|undefined)=>{
+ const address=value?.trim().toLowerCase(),kind=address?isIP(address):0;
+ if(!address||!kind)return null;
+ if(kind===4)return address;
+ const [host,zone]=address.split('%'),canonical=new URL(`http://[${host}]`).hostname.slice(1,-1),mapped=/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+ if(mapped){const hi=parseInt(mapped[1],16),lo=parseInt(mapped[2],16);return [hi>>8,hi&255,lo>>8,lo&255].join('.');}
+ return zone===undefined?canonical:`${canonical}%${zone}`;
+};
+// Returns a client address only when it can be trusted, otherwise null.
+export function clientAddress(request:Request){
+ const peer=(globalThis as Record<symbol,unknown>)[PEER_ADDRESS_HOOK]?ipAddress(request.headers.get(PEER_ADDRESS_HEADER)):null;
+ if(!peer||process.env.ADDRESS_TRUST_PROXY!=='true')return peer;
+ const trusted=new Set((process.env.ADDRESS_TRUSTED_PROXIES??'').split(',').map(ipAddress).filter(Boolean));
+ if(!trusted.has(peer))return peer;
+ const hops=(request.headers.get('x-forwarded-for')??'').split(',').map(hop=>hop.trim()).filter(Boolean);
+ for(let n=hops.length-1;n>=0;n--){const hop=ipAddress(hops[n]);if(!hop)return null;if(!trusted.has(hop))return hop;}
+ return null;
+}
+export const revokeKnownClients=(userId:string)=>db().prepare('DELETE FROM auth_login_known_clients WHERE user_id=?').run(userId);
+const recordFailure=(table:'auth_login_attempts'|'auth_login_client_attempts',keys:string[],now:number)=>db().prepare(`INSERT INTO ${table} VALUES (${keys.map(()=>'?').join(',')},1,?) ON CONFLICT(${table==='auth_login_attempts'?'username':'username,client'}) DO UPDATE SET failures=CASE WHEN ?-window_start>=${LOGIN_WINDOW_MS} THEN 1 ELSE failures+1 END,window_start=CASE WHEN ?-window_start>=${LOGIN_WINDOW_MS} THEN ? ELSE window_start END`).run(...keys,now,now,now,now);
+const blocked=(attempt:{failures:number;window_start:number}|undefined,limit:number,now:number)=>!!attempt&&attempt.failures>=limit&&now-attempt.window_start<LOGIN_WINDOW_MS;
+export async function login(username:unknown,password:unknown,client:string|null=null){
  initializeAuth();if(typeof username!=='string'||typeof password!=='string'||username.length>64||password.length>128)throw new AccessError('Invalid username or password',401);
- const name=username.trim().toLowerCase(),now=Date.now();
+ const name=username.trim().toLowerCase(),now=Date.now(),clientKey=client?tokenHash(client):UNIDENTIFIED_CLIENT;
+ db().prepare('DELETE FROM auth_login_client_attempts WHERE window_start<=?').run(now-LOGIN_WINDOW_MS);
+ const pair=db().prepare('SELECT failures,window_start FROM auth_login_client_attempts WHERE username=? AND client=?').get(name,clientKey) as {failures:number;window_start:number}|undefined;
  const attempt=db().prepare('SELECT failures,window_start FROM auth_login_attempts WHERE username=?').get(name) as {failures:number;window_start:number}|undefined;
- if(attempt&&attempt.failures>=5&&now-attempt.window_start<15*60*1000)throw new AccessError('Too many login attempts. Try again in 15 minutes.',429);
  const row=db().prepare('SELECT * FROM auth_users WHERE username=? COLLATE NOCASE').get(name) as UserRow|undefined;
+ const known=!!client&&!!row&&!!db().prepare('SELECT 1 FROM auth_login_known_clients WHERE user_id=? AND client=? AND last_success>?').get(row.id,clientKey,now-KNOWN_CLIENT_MS);
+ if(blocked(pair,CLIENT_FAILURE_LIMIT,now)||(!known&&blocked(attempt,USERNAME_FAILURE_LIMIT,now)))throw new AccessError('Too many login attempts. Try again in 15 minutes.',429);
  // Always perform password derivation, including unknown accounts.
  const dummy=db().prepare("SELECT password_hash FROM auth_users WHERE role='Admin' LIMIT 1").get() as {password_hash:string};
  const correct=await matches(password,row?.password_hash??dummy.password_hash);
  if(!row||!row.active||!correct){
-  db().prepare('INSERT INTO auth_login_attempts VALUES (?,1,?) ON CONFLICT(username) DO UPDATE SET failures=CASE WHEN ?-window_start>=900000 THEN 1 ELSE failures+1 END,window_start=CASE WHEN ?-window_start>=900000 THEN ? ELSE window_start END').run(name,now,now,now,now);
+  db().transaction(()=>{recordFailure('auth_login_client_attempts',[name,clientKey],now);recordFailure('auth_login_attempts',[name],now);})();
   throw new AccessError('Invalid username or password',401);
  }
  const fresh=db().prepare('SELECT * FROM auth_users WHERE id=? AND password_hash=? AND active=1').get(row.id,row.password_hash) as UserRow|undefined;if(!fresh)throw new AccessError('Invalid username or password',401);
- db().prepare('DELETE FROM auth_login_attempts WHERE username=?').run(name);const user=dto(fresh);authAudit(user,'LOGIN',user.id);return {user,token:issueSession(user.id)};
+ db().transaction(()=>{db().prepare('DELETE FROM auth_login_client_attempts WHERE username=? AND client=?').run(name,clientKey);db().prepare('DELETE FROM auth_login_known_clients WHERE last_success<=?').run(now-KNOWN_CLIENT_MS);if(client)db().prepare('INSERT INTO auth_login_known_clients VALUES (?,?,?) ON CONFLICT(user_id,client) DO UPDATE SET last_success=excluded.last_success').run(fresh.id,clientKey,now);})();
+ const user=dto(fresh);authAudit(user,'LOGIN',user.id);return {user,token:issueSession(user.id)};
 }
 export function cookieValue(token:string,request:Request,clear=false){const secure=process.env.ADDRESS_SECURE_COOKIES==='true'||new URL(request.url).protocol==='https:';return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${clear?0:SESSION_MS/1000}${secure?'; Secure':''}`;}
 export function authError(error:unknown){const known=error instanceof AccessError;return Response.json({error:known?error.message:'The request could not be completed',...(known&&error.message==='Cross-origin request rejected'?{code:'SERVER_PROCESSING_FAILED',stage:'ORIGIN_VALIDATION'}:{})},{status:known?error.status:500,headers:{'Cache-Control':'no-store'}});}
@@ -58,7 +87,7 @@ export function withAuth<R extends Request,C>(handler:(request:R,context:C,user:
  };}
 export async function changePassword(user:AuthUser,current:unknown,password:unknown){validatePassword(password);if(typeof current!=='string'||current.length>128)throw new AccessError('Current password is incorrect',400);const row=db().prepare('SELECT * FROM auth_users WHERE id=?').get(user.id) as UserRow;
  if(!await matches(current,row.password_hash))throw new AccessError('Current password is incorrect',400);if(await matches(password,row.password_hash))throw new AccessError('Choose a different password',400);const hash=await hashPassword(password);
- return db().transaction(()=>{const changed=db().prepare('UPDATE auth_users SET password_hash=?,must_change=0 WHERE id=? AND password_hash=? AND active=1').run(hash,user.id,row.password_hash);if(!changed.changes)throw new AccessError('Account changed. Sign in again.',409);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);authAudit(user,'PASSWORD_CHANGED',user.id);return issueSession(user.id);})();
+ return db().transaction(()=>{const changed=db().prepare('UPDATE auth_users SET password_hash=?,must_change=0 WHERE id=? AND password_hash=? AND active=1').run(hash,user.id,row.password_hash);if(!changed.changes)throw new AccessError('Account changed. Sign in again.',409);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);revokeKnownClients(user.id);authAudit(user,'PASSWORD_CHANGED',user.id);return issueSession(user.id);})();
 }
 
 export function withEntitlement<R extends Request,C>(handler:(request:R,context:C,user:AuthUser)=>Promise<Response>,key:WorkspaceEntitlement){return withAuth(handler,false,false,key);}

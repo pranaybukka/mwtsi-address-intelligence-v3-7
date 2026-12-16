@@ -1,8 +1,8 @@
-import {beforeEach,it,expect,vi} from 'vitest';
+import {afterEach,beforeEach,it,expect,vi} from 'vitest';
 import {cookies} from 'next/headers';
 import {db} from '../src/db/connection';
 import {AuthUser} from '../src/lib/auth-types';
-import {issueSession,sessionUser,initializeAuth,login,tokenHash} from '../src/lib/auth';
+import {issueSession,sessionUser,initializeAuth,login,tokenHash,clientAddress} from '../src/lib/auth';
 import {saveUser} from '../src/db/users';
 import {createGroups} from '../src/db/groups';
 import {datasetGroups} from '../src/lib/access';
@@ -24,7 +24,8 @@ const req=(url:string,body:unknown={},method='POST',headers:Record<string,string
 const ctx=(id:string)=>({params:Promise.resolve({id})});
 async function user(group:string|null='Group A',role:'User'|'Admin'='User'){const saved=await saveUser(admin,null,{username:'test-'+Math.random().toString(36).slice(2),role,group,password:SECRET,active:true});db().prepare('UPDATE auth_users SET must_change=0 WHERE id=?').run(saved.id);const token=issueSession(saved.id);return {user:sessionUser(token)!,token};}
 function sample(){return createBatch('mixed.xlsx',[{Name:'ALLOWED PERSON',Address1:'100 EXAMPLE ROAD',Address2:'',Address3:'',Group:'Group A'},{Name:'SECRET PERSON B',Address1:'200 EXAMPLE ROAD',Address2:'',Address3:'',Group:'Group B'},{Name:'UNGROUPED PERSON',Address1:'300 EXAMPLE ROAD',Address2:'',Address3:''}]);}
-beforeEach(()=>{initializeAuth();const row=db().prepare("SELECT id,password_hash FROM auth_users WHERE username='admin'").get() as {id:string;password_hash:string};originalHash ||= row.password_hash;db().prepare('DELETE FROM auth_login_attempts').run();db().prepare('DELETE FROM auth_sessions').run();db().prepare('DELETE FROM auth_users WHERE id<>?').run(row.id);db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',active=1,must_change=0 WHERE id=?").run(originalHash,row.id);adminToken=issueSession(row.id);admin=sessionUser(adminToken)!;cookie(adminToken);createGroups(admin,['Group A','Group B']);});
+beforeEach(()=>{initializeAuth();const row=db().prepare("SELECT id,password_hash FROM auth_users WHERE username='admin'").get() as {id:string;password_hash:string};originalHash ||= row.password_hash;db().prepare('DELETE FROM auth_login_attempts').run();db().prepare('DELETE FROM auth_login_client_attempts').run();db().prepare('DELETE FROM auth_login_known_clients').run();db().prepare('DELETE FROM auth_sessions').run();db().prepare('DELETE FROM auth_users WHERE id<>?').run(row.id);db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',active=1,must_change=0 WHERE id=?").run(originalHash,row.id);adminToken=issueSession(row.id);admin=sessionUser(adminToken)!;cookie(adminToken);createGroups(admin,['Group A','Group B']);});
+afterEach(()=>{delete (globalThis as Record<symbol,unknown>)[Symbol.for('mwtsi.peer-address-hook')];vi.unstubAllEnvs();});
 it('requires sign-in for every protected endpoint including direct download and job URLs',async()=>{
  cookie();const routes=import.meta.glob('../src/app/api/**/route.ts');for(const [path,load] of Object.entries(routes)){if(path.includes('/auth/login/'))continue;const route=await load() as Record<string,Function>;for(const method of ['GET','POST','PATCH','DELETE'])if(route[method]){const response=await route[method](new Request('http://localhost/api/test',{method}),ctx('guessed-id'));expect(response.status,path+' '+method).toBe(401);}}
 });
@@ -62,6 +63,65 @@ it('expires and revokes sessions and rejects cross-origin mutation requests',asy
 });
 it('rate limits failed logins and never returns password details',async()=>{
  for(let n=0;n<5;n++)expect((await signIn(req('/api/auth/login',{username:'admin',password:'wrong'}))).status).toBe(401);expect((await signIn(req('/api/auth/login',{username:'admin',password:'123456'}))).status).toBe(429);
+});
+const PEER_HOOK=Symbol.for('mwtsi.peer-address-hook');
+const peerHook=(on:boolean)=>{const scope=globalThis as Record<symbol,unknown>;if(on)scope[PEER_HOOK]=true;else delete scope[PEER_HOOK];};
+const from=(peer:string|null,password:string,headers:Record<string,string>={},username='admin')=>signIn(req('/api/auth/login',{username,password},'POST',{...(peer?{'x-mwtsi-peer-address':peer}:{}),...headers}));
+const address=(peer:string|null,forwarded?:string)=>clientAddress(new Request('http://localhost/api/auth/login',{headers:{...(peer?{'x-mwtsi-peer-address':peer}:{}),...(forwarded?{'X-Forwarded-For':forwarded}:{})}}));
+it('keys failed logins on the server-derived peer address and ignores forwarded headers by default',async()=>{
+ peerHook(true);
+ for(let n=0;n<5;n++)expect((await from('203.0.113.9','wrong',{'X-Forwarded-For':`192.0.2.${n}`})).status).toBe(401);
+ expect((await from('203.0.113.9','123456',{'X-Forwarded-For':'198.51.100.7'})).status).toBe(429);
+ expect((await from('198.51.100.7','123456')).status).toBe(200);
+ expect((await from('203.0.113.9','123456')).status).toBe(429);
+});
+it('trusts forwarded headers only with ADDRESS_TRUST_PROXY=true and a configured trusted proxy peer',()=>{
+ expect(address('198.51.100.7','203.0.113.5')).toBeNull();
+ peerHook(true);
+ expect(address('198.51.100.7','203.0.113.5')).toBe('198.51.100.7');
+ expect(address('::ffff:127.0.0.1')).toBe('127.0.0.1');
+ expect(address('not-an-address')).toBeNull();
+ vi.stubEnv('ADDRESS_TRUSTED_PROXIES','10.0.0.1,10.0.0.2');
+ expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
+ vi.stubEnv('ADDRESS_TRUST_PROXY','1');
+ expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
+ vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','');
+ expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
+ vi.stubEnv('ADDRESS_TRUSTED_PROXIES',' 10.0.0.1 , 10.0.0.2 ');
+ expect(address('10.0.0.1','203.0.113.5, 198.51.100.7, 10.0.0.2')).toBe('198.51.100.7');
+ expect(address('192.0.2.4','203.0.113.5')).toBe('192.0.2.4');
+ expect(address('10.0.0.1')).toBeNull();
+ expect(address('10.0.0.1','10.0.0.2')).toBeNull();
+ expect(address('10.0.0.1','203.0.113.5, garbage')).toBeNull();
+});
+it('matches IPv6 trusted proxies and clients regardless of spelling',()=>{
+ peerHook(true);vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','2001:DB8:0:0:0:0:0:1');
+ expect(address('2001:db8::1','2001:0db8:0000::0042')).toBe('2001:db8::42');
+ expect(address('::ffff:7f00:1')).toBe('127.0.0.1');
+});
+it('throttles per forwarded client behind a trusted proxy',async()=>{
+ peerHook(true);vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','10.0.0.1');
+ for(let n=0;n<5;n++)expect((await from('10.0.0.1','wrong',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(401);
+ expect((await from('10.0.0.1','123456',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(429);
+ expect((await from('10.0.0.1','123456',{'X-Forwarded-For':'198.51.100.7'})).status).toBe(200);
+ expect((await from('192.0.2.50','123456',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(200);
+});
+it('falls back to one shared per-username bucket when no client address is available',async()=>{
+ for(let n=0;n<5;n++)expect((await from('198.51.100.7','wrong',{'X-Forwarded-For':`192.0.2.${n}`})).status).toBe(401);
+ expect((await from(null,'123456')).status).toBe(429);
+ peerHook(true);expect((await from('198.51.100.7','123456')).status).toBe(200);
+});
+it('exempts only recently successful identified clients from the per-username limit and revokes them on account changes',async()=>{
+ peerHook(true);expect((await from('198.51.100.7','123456')).status).toBe(200);
+ db().prepare('INSERT INTO auth_login_attempts VALUES (?,?,?)').run('admin',50,Date.now());
+ expect((await from('203.0.113.10','123456')).status).toBe(429);
+ expect((await from('198.51.100.7','123456')).status).toBe(200);
+ peerHook(false);expect((await from(null,'123456')).status).toBe(429);peerHook(true);
+ db().prepare('UPDATE auth_login_known_clients SET last_success=?').run(Date.now()-31*24*60*60*1000);
+ expect((await from('198.51.100.7','123456')).status).toBe(429);
+ const reviewer=await user(),known=()=>(db().prepare('SELECT count(*) AS n FROM auth_login_known_clients WHERE user_id=?').get(reviewer.user.id) as {n:number}).n;
+ expect((await from('198.51.100.7',SECRET,{},reviewer.user.username)).status).toBe(200);expect(known()).toBe(1);
+ expect((await update(req('/api/admin/users/id',{username:reviewer.user.username,role:'User',group:'Group A',active:true},'PATCH'),ctx(reviewer.user.id))).status).toBe(200);expect(known()).toBe(0);
 });
 it('registers dataset groups, permits new groups before data exists and imports CSV using uploaded bytes',async()=>{
  sample();expect(datasetGroups()).toEqual(expect.arrayContaining(['Group A','Group B']));createGroups(admin,['Future Group']);const reviewer=await user('Future Group');expect(reviewer.user.group).toBe('Future Group');const upload=new FormData();upload.set('file',new File(['Group,Other\n"São Paulo, Team",ignored\nFuture Group,x\n0012,y\n"Manny\'s Team",z\n"São Paulo, Team",duplicate\n'],'C:\\fakepath\\groups.csv',{type:'application/octet-stream'}));const response=await importGroups(new Request('http://localhost/api/admin/groups/import',{method:'POST',body:upload}));expect(response.status).toBe(200);expect(await response.json()).toEqual({created:3,existing:2});expect(datasetGroups()).toEqual(expect.arrayContaining(['São Paulo, Team','0012',"Manny's Team"]));
