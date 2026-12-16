@@ -24,7 +24,7 @@ const req=(url:string,body:unknown={},method='POST',headers:Record<string,string
 const ctx=(id:string)=>({params:Promise.resolve({id})});
 async function user(group:string|null='Group A',role:'User'|'Admin'='User'){const saved=await saveUser(admin,null,{username:'test-'+Math.random().toString(36).slice(2),role,group,password:SECRET,active:true});db().prepare('UPDATE auth_users SET must_change=0 WHERE id=?').run(saved.id);const token=issueSession(saved.id);return {user:sessionUser(token)!,token};}
 function sample(){return createBatch('mixed.xlsx',[{Name:'ALLOWED PERSON',Address1:'100 EXAMPLE ROAD',Address2:'',Address3:'',Group:'Group A'},{Name:'SECRET PERSON B',Address1:'200 EXAMPLE ROAD',Address2:'',Address3:'',Group:'Group B'},{Name:'UNGROUPED PERSON',Address1:'300 EXAMPLE ROAD',Address2:'',Address3:''}]);}
-beforeEach(()=>{initializeAuth();const row=db().prepare("SELECT id,password_hash FROM auth_users WHERE username='admin'").get() as {id:string;password_hash:string};originalHash ||= row.password_hash;db().prepare('DELETE FROM auth_login_attempts').run();db().prepare('DELETE FROM auth_sessions').run();db().prepare('DELETE FROM auth_users WHERE id<>?').run(row.id);db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',active=1,must_change=0 WHERE id=?").run(originalHash,row.id);adminToken=issueSession(row.id);admin=sessionUser(adminToken)!;cookie(adminToken);createGroups(admin,['Group A','Group B']);});
+beforeEach(()=>{initializeAuth();const row=db().prepare("SELECT id,password_hash FROM auth_users WHERE username='admin'").get() as {id:string;password_hash:string};originalHash ||= row.password_hash;db().prepare('DELETE FROM auth_login_attempts').run();db().prepare('DELETE FROM auth_login_client_attempts').run();db().prepare('DELETE FROM auth_login_known_clients').run();db().prepare('DELETE FROM auth_sessions').run();db().prepare('DELETE FROM auth_users WHERE id<>?').run(row.id);db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',active=1,must_change=0 WHERE id=?").run(originalHash,row.id);adminToken=issueSession(row.id);admin=sessionUser(adminToken)!;cookie(adminToken);createGroups(admin,['Group A','Group B']);});
 it('requires sign-in for every protected endpoint including direct download and job URLs',async()=>{
  cookie();const routes=import.meta.glob('../src/app/api/**/route.ts');for(const [path,load] of Object.entries(routes)){if(path.includes('/auth/login/'))continue;const route=await load() as Record<string,Function>;for(const method of ['GET','POST','PATCH','DELETE'])if(route[method]){const response=await route[method](new Request('http://localhost/api/test',{method}),ctx('guessed-id'));expect(response.status,path+' '+method).toBe(401);}}
 });
@@ -62,6 +62,21 @@ it('expires and revokes sessions and rejects cross-origin mutation requests',asy
 });
 it('rate limits failed logins and never returns password details',async()=>{
  for(let n=0;n<5;n++)expect((await signIn(req('/api/auth/login',{username:'admin',password:'wrong'}))).status).toBe(401);expect((await signIn(req('/api/auth/login',{username:'admin',password:'123456'}))).status).toBe(429);
+});
+it('throttles failed logins per client address so another client can still sign in',async()=>{
+ const from=(ip:string,password:string)=>signIn(req('/api/auth/login',{username:'admin',password},'POST',{'X-Forwarded-For':ip}));
+ for(let n=0;n<5;n++)expect((await from('203.0.113.9','wrong')).status).toBe(401);
+ expect((await from('203.0.113.9','123456')).status).toBe(429);
+ expect((await from('198.51.100.7','123456')).status).toBe(200);
+ expect((await from('203.0.113.9','123456')).status).toBe(429);
+ expect((await signIn(req('/api/auth/login',{username:'admin',password:'123456'},'POST',{'X-Forwarded-For':'203.0.113.9, 198.51.100.7'}))).status).toBe(200);
+});
+it('blocks distributed guessing per username but lets a previously successful client sign in',async()=>{
+ const from=(ip:string,password:string)=>signIn(req('/api/auth/login',{username:'admin',password},'POST',{'X-Forwarded-For':ip}));
+ expect((await from('198.51.100.7','123456')).status).toBe(200);
+ db().prepare('INSERT INTO auth_login_attempts VALUES (?,?,?)').run('admin',50,Date.now());
+ expect((await from('203.0.113.10','123456')).status).toBe(429);
+ expect((await from('198.51.100.7','123456')).status).toBe(200);
 });
 it('registers dataset groups, permits new groups before data exists and imports CSV using uploaded bytes',async()=>{
  sample();expect(datasetGroups()).toEqual(expect.arrayContaining(['Group A','Group B']));createGroups(admin,['Future Group']);const reviewer=await user('Future Group');expect(reviewer.user.group).toBe('Future Group');const upload=new FormData();upload.set('file',new File(['Group,Other\n"São Paulo, Team",ignored\nFuture Group,x\n0012,y\n"Manny\'s Team",z\n"São Paulo, Team",duplicate\n'],'C:\\fakepath\\groups.csv',{type:'application/octet-stream'}));const response=await importGroups(new Request('http://localhost/api/admin/groups/import',{method:'POST',body:upload}));expect(response.status).toBe(200);expect(await response.json()).toEqual({created:3,existing:2});expect(datasetGroups()).toEqual(expect.arrayContaining(['São Paulo, Team','0012',"Manny's Team"]));
