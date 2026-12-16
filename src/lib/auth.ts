@@ -34,7 +34,15 @@ export function assertEntitlement(user:AuthUser,key:WorkspaceEntitlement){if(!ha
 export async function currentUser(){return sessionUser((await cookies()).get(SESSION_COOKIE)?.value);}
 const LOGIN_WINDOW_MS=15*60*1000,CLIENT_FAILURE_LIMIT=5,USERNAME_FAILURE_LIMIT=50,KNOWN_CLIENT_MS=30*24*60*60*1000;
 const UNIDENTIFIED_CLIENT='unidentified',PEER_ADDRESS_HEADER='x-mwtsi-peer-address',PEER_ADDRESS_HOOK=Symbol.for('mwtsi.peer-address-hook');
-const ipAddress=(value:string|null|undefined)=>{const address=value?.trim().toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/,'');return address&&isIP(address)?address:null;};
+// Canonical form so differently spelled IPv6 addresses (and IPv4-mapped IPv6) compare equal.
+const ipAddress=(value:string|null|undefined)=>{
+ const address=value?.trim().toLowerCase(),kind=address?isIP(address):0;
+ if(!address||!kind)return null;
+ if(kind===4)return address;
+ const [host,zone]=address.split('%'),canonical=new URL(`http://[${host}]`).hostname.slice(1,-1),mapped=/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+ if(mapped){const hi=parseInt(mapped[1],16),lo=parseInt(mapped[2],16);return [hi>>8,hi&255,lo>>8,lo&255].join('.');}
+ return zone===undefined?canonical:`${canonical}%${zone}`;
+};
 // Returns a client address only when it can be trusted, otherwise null.
 export function clientAddress(request:Request){
  const peer=(globalThis as Record<symbol,unknown>)[PEER_ADDRESS_HOOK]?ipAddress(request.headers.get(PEER_ADDRESS_HEADER)):null;

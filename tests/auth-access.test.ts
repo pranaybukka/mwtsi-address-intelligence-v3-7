@@ -94,6 +94,11 @@ it('trusts forwarded headers only with ADDRESS_TRUST_PROXY=true and a configured
  expect(address('10.0.0.1','10.0.0.2')).toBeNull();
  expect(address('10.0.0.1','203.0.113.5, garbage')).toBeNull();
 });
+it('matches IPv6 trusted proxies and clients regardless of spelling',()=>{
+ peerHook(true);vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','2001:DB8:0:0:0:0:0:1');
+ expect(address('2001:db8::1','2001:0db8:0000::0042')).toBe('2001:db8::42');
+ expect(address('::ffff:7f00:1')).toBe('127.0.0.1');
+});
 it('throttles per forwarded client behind a trusted proxy',async()=>{
  peerHook(true);vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','10.0.0.1');
  for(let n=0;n<5;n++)expect((await from('10.0.0.1','wrong',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(401);
