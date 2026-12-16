@@ -47,6 +47,17 @@ it('rejects archives with data prepended before the central directory offsets',a
  const good=Buffer.from(await(await GET()).arrayBuffer());const shifted=Buffer.concat([good.subarray(0,4),Buffer.alloc(64),good.subarray(4)]);
  await expect(validateWorkbookArchive(shifted)).rejects.toThrow();
 });
+it('rejects central-directory records beyond the EOCD entry count',async()=>{
+ const archive=zip([{name:'xl/workbook.xml',data:Buffer.from('<a/>'),method:0,declared:4},{name:'xl/worksheets/sheet1.xml',data:await compressedXml(200*1024*1024),method:8,declared:0}]);
+ const eocd=archive.length-22;archive.writeUInt16LE(1,eocd+8);archive.writeUInt16LE(1,eocd+10);
+ await expect(validateWorkbookArchive(archive)).rejects.toThrow('Invalid Excel workbook archive');
+},60000);
+it('rejects overlapping entries before inflating any of them',async()=>{
+ // Invalid deflate data: inflating first would fail with 'Invalid compressed workbook entry' instead.
+ const data=Buffer.alloc(64,0xff),archive=zip([{name:'xl/workbook.xml',data,method:8,declared:4096},{name:'xl/styles.xml',data,method:8,declared:4096}]);
+ const second=archive.length-22-(46+'xl/styles.xml'.length);archive.writeUInt32LE(0,second+42);
+ await expect(validateWorkbookArchive(archive)).rejects.toThrow('Invalid Excel workbook archive');
+});
 it('still rejects macro parts named in the central directory',async()=>{
  await expect(validateWorkbookArchive(zip([{name:'xl/vbaProject.bin',data:Buffer.from('x'),method:0,declared:1}]))).rejects.toThrow('Macros and external links are unsupported');
 });

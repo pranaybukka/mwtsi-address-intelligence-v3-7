@@ -25,7 +25,7 @@ export async function validateWorkbookArchive(buffer:Buffer){
  if(disk||cdDisk||diskEntries!==entries||entries===0xffff||cdSize===0xffffffff||cdOffset===0xffffffff)throw Error('Unsupported workbook archive layout');
  if(!entries||entries>MAX_ARCHIVE_ENTRIES)throw limitError();
  if(cdOffset+cdSize!==eocd)throw Error('Invalid Excel workbook archive');
- let p=cdOffset,expanded=0;const ranges:[number,number][]=[];
+ let p=cdOffset;const parsed:{method:number;declared:number;start:number;end:number;local:number}[]=[];
  for(let n=0;n<entries;n++){
   if(p+46>eocd||buffer.readUInt32LE(p)!==CENTRAL)throw Error('Invalid Excel workbook archive');
   const flags=buffer.readUInt16LE(p+8),method=buffer.readUInt16LE(p+10),compressed=buffer.readUInt32LE(p+20),declared=buffer.readUInt32LE(p+24);
@@ -35,17 +35,23 @@ export async function validateWorkbookArchive(buffer:Buffer){
   if(/vbaProject|externalLinks\//i.test(name))throw Error('Macros and external links are unsupported');
   if(flags&1)throw Error('Encrypted workbooks are unsupported');
   if(compressed===0xffffffff||declared===0xffffffff||local===0xffffffff)throw Error('Unsupported workbook archive layout');
+  if(method!==0&&method!==8)throw Error('Unsupported workbook compression');
   if(local+30>cdOffset||buffer.readUInt32LE(local)!==LOCAL)throw Error('Invalid Excel workbook archive');
   const dataStart=local+30+buffer.readUInt16LE(local+26)+buffer.readUInt16LE(local+28),dataEnd=dataStart+compressed;
   if(dataEnd>cdOffset)throw Error('Invalid Excel workbook archive');
-  ranges.push([local,dataEnd]);
-  const budget=MAX_EXPANDED_BYTES-expanded;let actual:number;
-  if(method===0){actual=compressed;if(actual>budget)throw limitError();}
-  else if(method===8)actual=await inflatedSize(buffer.subarray(dataStart,dataEnd),budget);
-  else throw Error('Unsupported workbook compression');
-  if(actual!==declared)throw Error('Invalid Excel workbook archive');
-  expanded+=actual;p=end;
+  parsed.push({method,declared,start:dataStart,end:dataEnd,local});p=end;
  }
- ranges.sort((a,b)=>a[0]-b[0]);for(let i=1;i<ranges.length;i++)if(ranges[i][0]<ranges[i-1][1])throw Error('Invalid Excel workbook archive');
+ // JSZip keeps reading central records while signatures match, so the directory must hold exactly `entries`.
+ if(p!==eocd)throw Error('Invalid Excel workbook archive');
+ // Disjoint entries bound total inflate input to the upload size before any decompression work.
+ const ordered=[...parsed].sort((a,b)=>a.local-b.local);for(let i=1;i<ordered.length;i++)if(ordered[i].local<ordered[i-1].end)throw Error('Invalid Excel workbook archive');
+ let expanded=0;
+ for(const entry of parsed){
+  const budget=MAX_EXPANDED_BYTES-expanded,compressed=entry.end-entry.start;let actual:number;
+  if(entry.method===0){actual=compressed;if(actual>budget)throw limitError();}
+  else actual=await inflatedSize(buffer.subarray(entry.start,entry.end),budget);
+  if(actual!==entry.declared)throw Error('Invalid Excel workbook archive');
+  expanded+=actual;
+ }
  return {entries,expanded};
 }
