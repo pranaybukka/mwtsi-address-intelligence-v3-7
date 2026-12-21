@@ -59,7 +59,7 @@ export function resetAdminBootstrap(username='admin'){
   const row=db().prepare('SELECT id FROM auth_users WHERE username=? COLLATE NOCASE').get(name) as {id:string}|undefined;const id=row?.id??randomUUID();
   if(row)db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',group_name=NULL,must_change=1,active=1 WHERE id=?").run(hashSync(password),id);
   else db().prepare("INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,'Admin',?)").run(id,name,hashSync(password),new Date().toISOString());
-  db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(id);db().prepare('DELETE FROM auth_login_attempts WHERE username=?').run(name);authAudit(null,'ADMIN_RESET_BY_CLI',id);
+  db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(id);db().prepare('DELETE FROM auth_login_attempts WHERE username=?').run(name);db().prepare('DELETE FROM auth_login_client_attempts WHERE username=?').run(name);revokeKnownClients(id);authAudit(null,'ADMIN_RESET_BY_CLI',id);
  }).immediate();
  return {username:name,password};
 }
