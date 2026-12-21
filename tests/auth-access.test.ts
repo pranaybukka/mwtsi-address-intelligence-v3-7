@@ -94,9 +94,9 @@ const address=(peer:string|null,forwarded?:string)=>clientAddress(new Request('h
 it('keys failed logins on the server-derived peer address and ignores forwarded headers by default',async()=>{
  peerHook(true);
  for(let n=0;n<5;n++)expect((await from('203.0.113.9','wrong',{'X-Forwarded-For':`192.0.2.${n}`})).status).toBe(401);
- expect((await from('203.0.113.9','123456',{'X-Forwarded-For':'198.51.100.7'})).status).toBe(429);
- expect((await from('198.51.100.7','123456')).status).toBe(200);
- expect((await from('203.0.113.9','123456')).status).toBe(429);
+ expect((await from('203.0.113.9',bootstrap,{'X-Forwarded-For':'198.51.100.7'})).status).toBe(429);
+ expect((await from('198.51.100.7',bootstrap)).status).toBe(200);
+ expect((await from('203.0.113.9',bootstrap)).status).toBe(429);
 });
 it('trusts forwarded headers only with ADDRESS_TRUST_PROXY=true and a configured trusted proxy peer',()=>{
  expect(address('198.51.100.7','203.0.113.5')).toBeNull();
@@ -125,23 +125,23 @@ it('matches IPv6 trusted proxies and clients regardless of spelling',()=>{
 it('throttles per forwarded client behind a trusted proxy',async()=>{
  peerHook(true);vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','10.0.0.1');
  for(let n=0;n<5;n++)expect((await from('10.0.0.1','wrong',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(401);
- expect((await from('10.0.0.1','123456',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(429);
- expect((await from('10.0.0.1','123456',{'X-Forwarded-For':'198.51.100.7'})).status).toBe(200);
- expect((await from('192.0.2.50','123456',{'X-Forwarded-For':'203.0.113.9'})).status).toBe(200);
+ expect((await from('10.0.0.1',bootstrap,{'X-Forwarded-For':'203.0.113.9'})).status).toBe(429);
+ expect((await from('10.0.0.1',bootstrap,{'X-Forwarded-For':'198.51.100.7'})).status).toBe(200);
+ expect((await from('192.0.2.50',bootstrap,{'X-Forwarded-For':'203.0.113.9'})).status).toBe(200);
 });
 it('falls back to one shared per-username bucket when no client address is available',async()=>{
  for(let n=0;n<5;n++)expect((await from('198.51.100.7','wrong',{'X-Forwarded-For':`192.0.2.${n}`})).status).toBe(401);
- expect((await from(null,'123456')).status).toBe(429);
- peerHook(true);expect((await from('198.51.100.7','123456')).status).toBe(200);
+ expect((await from(null,bootstrap)).status).toBe(429);
+ peerHook(true);expect((await from('198.51.100.7',bootstrap)).status).toBe(200);
 });
 it('exempts only recently successful identified clients from the per-username limit and revokes them on account changes',async()=>{
- peerHook(true);expect((await from('198.51.100.7','123456')).status).toBe(200);
+ peerHook(true);expect((await from('198.51.100.7',bootstrap)).status).toBe(200);
  db().prepare('INSERT INTO auth_login_attempts VALUES (?,?,?)').run('admin',50,Date.now());
- expect((await from('203.0.113.10','123456')).status).toBe(429);
- expect((await from('198.51.100.7','123456')).status).toBe(200);
- peerHook(false);expect((await from(null,'123456')).status).toBe(429);peerHook(true);
+ expect((await from('203.0.113.10',bootstrap)).status).toBe(429);
+ expect((await from('198.51.100.7',bootstrap)).status).toBe(200);
+ peerHook(false);expect((await from(null,bootstrap)).status).toBe(429);peerHook(true);
  db().prepare('UPDATE auth_login_known_clients SET last_success=?').run(Date.now()-31*24*60*60*1000);
- expect((await from('198.51.100.7','123456')).status).toBe(429);
+ expect((await from('198.51.100.7',bootstrap)).status).toBe(429);
  const reviewer=await user(),known=()=>(db().prepare('SELECT count(*) AS n FROM auth_login_known_clients WHERE user_id=?').get(reviewer.user.id) as {n:number}).n;
  expect((await from('198.51.100.7',SECRET,{},reviewer.user.username)).status).toBe(200);expect(known()).toBe(1);
  expect((await update(req('/api/admin/users/id',{username:reviewer.user.username,role:'User',group:'Group A',active:true},'PATCH'),ctx(reviewer.user.id))).status).toBe(200);expect(known()).toBe(0);
