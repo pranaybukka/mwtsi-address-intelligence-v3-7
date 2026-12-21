@@ -39,5 +39,5 @@ test('rule candidates follow live line capacity, survive Pass and explain omitte
  await expect(selected).not.toContainText('UNSAVED PREVIEW');
  await expect(page.getByLabel('Beneficiary name',{exact:true})).toBeDisabled();
  await page.locator('.drawer-body').evaluate(element=>element.scrollTo({top:0,behavior:'instant'}));
- await page.screenshot({path:'/workspace/work/hybrid-selected-candidates-v2-0-1.png'});
+ await page.screenshot({path:test.info().outputPath('hybrid-selected-candidates-v2-0-1.png')});
 });
