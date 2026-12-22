@@ -67,3 +67,9 @@ it('stops applying the expiry once the one-time password is changed',async()=>{
  const reset=resetAdminBootstrap('admin');const {user}=await login('admin',reset.password);await changePassword(user,reset.password,'Changed-before-expiry-2026');
  at(reset.expiresAt+HOUR);await expect(login('admin','Changed-before-expiry-2026')).resolves.toMatchObject({user:{mustChangePassword:false}});
 });
+
+it('rechecks expiry after hashing so a one-time password that expires mid-change cannot set a permanent password',async()=>{
+ const reset=resetAdminBootstrap('admin');const {user}=await login('admin',reset.password);at(reset.expiresAt-1);
+ setTimeout(()=>at(reset.expiresAt),0);await expect(changePassword(user,reset.password,'Raced-past-expiry-2026')).rejects.toThrow(EXPIRED);
+ expect(db().prepare('SELECT must_change FROM auth_users WHERE id=?').get(user.id)).toMatchObject({must_change:1});
+});

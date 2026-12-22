@@ -114,7 +114,7 @@ export function withAuth<R extends Request,C>(handler:(request:R,context:C,user:
  }catch(error){return authError(error);}
  };}
 export async function changePassword(user:AuthUser,current:unknown,password:unknown){validatePassword(password);if(typeof current!=='string'||current.length>128)throw new AccessError('Current password is incorrect',400);const row=db().prepare('SELECT * FROM auth_users WHERE id=?').get(user.id) as UserRow;assertOneTimePasswordCurrent(row);
- if(!await matches(current,row.password_hash))throw new AccessError('Current password is incorrect',400);if(await matches(password,row.password_hash))throw new AccessError('Choose a different password',400);const hash=await hashPassword(password);
+ if(!await matches(current,row.password_hash))throw new AccessError('Current password is incorrect',400);if(await matches(password,row.password_hash))throw new AccessError('Choose a different password',400);const hash=await hashPassword(password);assertOneTimePasswordCurrent(row);
  const session=db().transaction(()=>{const changed=db().prepare('UPDATE auth_users SET password_hash=?,must_change=0 WHERE id=? AND password_hash=? AND active=1').run(hash,user.id,row.password_hash);if(!changed.changes)throw new AccessError('Account changed. Sign in again.',409);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);authAudit(user,'PASSWORD_CHANGED',user.id);return issueSession(user.id);})();
  removeBootstrapSecret(row.username);return session;
 }
