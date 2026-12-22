@@ -8,6 +8,8 @@ One-time passwords (first install, the replacement for a legacy 123456 default, 
 
 Sign in at /login. A mandatory password-change screen prevents accessing data until the temporary password is replaced. Enter the current password and choose a different password of 12–128 characters, then confirm it. Do this on the trusted host before giving other people access. Every newly created account and Admin password reset requires this first-login change. There is no self-registration or unauthenticated password reset.
 
+Every account that holds a temporary or one-time password must change it first: accounts an Admin creates, accounts an Admin resets, accounts reset with `npm run create-admin`, and the bootstrap Admin (new install or upgrade from `123456`). Until then, every workspace page (including /users) redirects to /change-password, which shows only the password form and Sign out. Every API except sign-in, sign-out, `/api/auth/me` and `/api/auth/password` returns 403 "Change your password before continuing", including data, export, reference management and user administration APIs, even for Admins. After the change, the account's normal role and entitlements apply. `tests/forced-password-change.test.ts` and `e2e/forced-password-change.spec.ts` check this.
+
 ## Admin workflow
 
 Use Users and groups in the workspace header. Create an account with a unique username, role, temporary password, active status and, for User accounts, a Group. Usernames accept 1–64 letters, numbers, dots, underscores or hyphens; comparison is case-insensitive. Admins have all-record access, independent of Group.
