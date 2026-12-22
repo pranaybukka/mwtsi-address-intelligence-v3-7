@@ -15,22 +15,23 @@ let dir:string,file:string,contentsAtGrant:string[];
 type Windows={whoami?:()=>string;grant?:()=>string;aces?:(file:string)=>string[]};
 function windows({whoami=()=>`"desktop\\bob","${SID}"\r\n`,grant=()=>'processed file'+SUMMARY,aces=()=>['DESKTOP\\bob:(F)']}:Windows={}){
  Object.defineProperty(process,'platform',{value:'win32'});
- exec.mockImplementation(((command:string,args:string[])=>{
+ exec.mockImplementation(((command:string,args:string[],options:{cwd?:string})=>{
+  const target=(name:string)=>{expect(options.cwd).toBeTruthy();expect(name).toBe(path.basename(name));return path.join(options.cwd!,name);};
   if(command==='whoami')return whoami();
-  if(command==='icacls'&&args.includes('/inheritance:r')){contentsAtGrant.push(readFileSync(args[0],'utf8'));return grant();}
-  if(command==='icacls'&&args.length===1){const [first='',...rest]=aces(args[0]);return [`${args[0]} ${first}`,...rest.map(ace=>' '.repeat(args[0].length+1)+ace)].join('\r\n')+'\r\n'+SUMMARY;}
+  if(command==='icacls'&&args.includes('/inheritance:r')){contentsAtGrant.push(readFileSync(target(args[0]),'utf8'));return grant();}
+  if(command==='icacls'&&args.length===1){target(args[0]);const [first='',...rest]=aces(args[0]);return [`${args[0]} ${first}`,...rest.map(ace=>' '.repeat(args[0].length+1)+ace)].join('\r\n')+'\r\n'+SUMMARY;}
   throw new Error('unexpected command '+command);
  }) as never);
 }
 const commands=()=>exec.mock.calls.map(([command,args])=>[command,...(args as string[])]);
-beforeEach(()=>{dir=mkdtempSync(path.join(tmpdir(),'mwtsi-owner-only-'));file=path.join(dir,'admin-bootstrap-password.txt');contentsAtGrant=[];exec.mockReset();});
+beforeEach(()=>{dir=mkdtempSync(path.join(tmpdir(),'mwtsi-owner-only-データ-'));file=path.join(dir,'admin-bootstrap-password.txt');contentsAtGrant=[];exec.mockReset();});
 afterEach(()=>{Object.defineProperty(process,'platform',{value:realPlatform});vi.restoreAllMocks();});
 
 it('on Windows creates the file empty, removes inheritance and grants only the current user SID full control before writing the secret',()=>{
  windows();writeOwnerOnlyFile(file,SECRET);
- expect(commands()).toEqual([['whoami','/user','/fo','csv','/nh'],['icacls',file,'/inheritance:r','/grant:r',`*${SID}:F`],['icacls',file]]);
+ const name=path.basename(file);expect(commands()).toEqual([['whoami','/user','/fo','csv','/nh'],['icacls',name,'/inheritance:r','/grant:r',`*${SID}:F`],['icacls',name]]);
  expect(contentsAtGrant).toEqual(['']);expect(readFileSync(file,'utf8')).toBe(SECRET);
- for(const [,,options] of exec.mock.calls)expect(options).toMatchObject({windowsHide:true});
+ for(const [command,,options] of exec.mock.calls)expect(options).toMatchObject(command==='icacls'?{windowsHide:true,cwd:dir}:{windowsHide:true});
 });
 it('accepts an ACL that icacls reports by SID and replaces an older file instead of reusing its ACL',()=>{
  writeFileSync(file,'username: admin\npassword: Older-secret-value\n');windows({aces:()=>[`*${SID}:(F)`]});writeOwnerOnlyFile(file,SECRET);

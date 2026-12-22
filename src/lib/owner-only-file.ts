@@ -1,8 +1,9 @@
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 
 export class OwnerOnlyFileError extends Error {}
-const run=(command:string,args:string[])=>execFileSync(command,args,{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:15000});
+const run=(command:string,args:string[],cwd?:string)=>execFileSync(command,args,{cwd,encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:15000});
 
 // `whoami /user /fo csv /nh` prints "domain\name","S-1-5-...".
 function currentWindowsAccount(){
@@ -10,15 +11,16 @@ function currentWindowsAccount(){
  if(!match)throw new Error('whoami /user did not report a SID');
  return {name:match[1].toLowerCase(),sid:match[2]};
 }
-// icacls lists one ACE per line ("<path> <ace>", then indented "<ace>") followed by a blank line and a localized summary.
-function windowsAces(file:string){
- const [entries]=run('icacls',[file]).replace(/\r/g,'').split(/\n\s*\n/);
- return entries.split('\n').map((line,index)=>(index===0?line.slice(file.length):line).trim()).filter(Boolean);
+// icacls lists one ACE per line ("<name> <ace>", then indented "<ace>") followed by a blank line and a localized summary.
+// It runs in the file's folder with the ASCII file name, so a folder name in a multibyte console code page can't shift the parsing.
+function windowsAces(dir:string,name:string){
+ const [entries]=run('icacls',[name],dir).replace(/\r/g,'').split(/\n\s*\n/);
+ return entries.split('\n').map((line,index)=>(index===0?line.slice(name.length):line).trim()).filter(Boolean);
 }
 function restrictToCurrentWindowsUser(file:string){
- const account=currentWindowsAccount();
- run('icacls',[file,'/inheritance:r','/grant:r',`*${account.sid}:F`]);
- const aces=windowsAces(file),only=aces.length===1?/^(.+):\(F\)$/.exec(aces[0]):null,principal=only?.[1].toLowerCase();
+ const account=currentWindowsAccount(),dir=path.dirname(file),name=path.basename(file);
+ run('icacls',[name,'/inheritance:r','/grant:r',`*${account.sid}:F`],dir);
+ const aces=windowsAces(dir,name),only=aces.length===1?/^(.+):\(F\)$/.exec(aces[0]):null,principal=only?.[1].toLowerCase();
  if(!principal||(principal!==account.name&&principal!==`*${account.sid}`.toLowerCase()))throw new Error(`unexpected ACL: ${aces.join(', ')||'none'}`);
 }
 
