@@ -2,7 +2,12 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 let singleton:Database.Database|undefined;
-export function db(){if(!singleton){const file=process.env.ADDRESS_DB_PATH||path.join(process.cwd(),'data','address.db');if(file!==':memory:')fs.mkdirSync(path.dirname(file),{recursive:true});singleton=new Database(file,{timeout:5000});singleton.exec(fs.readFileSync(path.join(process.cwd(),'src/db/schema.sql'),'utf8'));
+const REFERENCE_ACTOR_TABLES=['reference_tasks','reference_audit'];
+export function prepareSchema(d:Database.Database){d.exec(fs.readFileSync(path.join(process.cwd(),'src/db/schema.sql'),'utf8'));
+ // Rows written before user IDs were recorded keep actor_id NULL; they are never backfilled.
+ d.transaction(()=>{for(const table of REFERENCE_ACTOR_TABLES){if(!(d.prepare(`PRAGMA table_info(${table})`).all() as {name:string}[]).some(c=>c.name==='actor_id'))d.exec(`ALTER TABLE ${table} ADD COLUMN actor_id TEXT`);
+  d.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_actor_immutable BEFORE UPDATE OF actor,actor_id ON ${table} WHEN NEW.actor IS NOT OLD.actor OR NEW.actor_id IS NOT OLD.actor_id BEGIN SELECT RAISE(ABORT,'Reference actor is immutable'); END`);}}).immediate();}
+export function db(){if(!singleton){const file=process.env.ADDRESS_DB_PATH||path.join(process.cwd(),'data','address.db');if(file!==':memory:')fs.mkdirSync(path.dirname(file),{recursive:true});singleton=new Database(file,{timeout:5000});prepareSchema(singleton);
  if(!singleton.prepare("SELECT value FROM metadata WHERE key='record-index-schema'").get())singleton.transaction(()=>{singleton!.prepare('INSERT OR IGNORE INTO record_index_dirty SELECT id FROM records').run();singleton!.prepare("INSERT OR IGNORE INTO metadata VALUES('record-index-schema','1')").run();})();
  if(!singleton.prepare("SELECT value FROM metadata WHERE key='record-totals-schema'").get())singleton.transaction(()=>{singleton!.prepare("INSERT OR IGNORE INTO record_totals_dirty SELECT DISTINCT batch_id,json_extract(info,'$.group') FROM record_index").run();singleton!.prepare("INSERT OR IGNORE INTO metadata VALUES('record-totals-schema','1')").run();})();
  if((singleton.prepare("SELECT value FROM metadata WHERE key='address-block-index-schema'").get() as {value:string}|undefined)?.value!=='3')singleton.transaction(()=>{singleton!.prepare('INSERT OR IGNORE INTO record_index_dirty SELECT id FROM records').run();singleton!.prepare("INSERT OR IGNORE INTO record_totals_dirty SELECT DISTINCT batch_id,json_extract(info,'$.group') FROM record_index").run();singleton!.prepare("INSERT OR REPLACE INTO metadata VALUES('address-block-index-schema','3')").run();})();
