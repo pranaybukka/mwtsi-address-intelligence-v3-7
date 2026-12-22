@@ -107,9 +107,9 @@ it('trusts forwarded headers only with ADDRESS_TRUST_PROXY=true and a configured
  vi.stubEnv('ADDRESS_TRUSTED_PROXIES','10.0.0.1,10.0.0.2');
  expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
  vi.stubEnv('ADDRESS_TRUST_PROXY','1');
- expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
+ expect(()=>address('10.0.0.1','203.0.113.5')).toThrow('ADDRESS_TRUST_PROXY must be "true" or "false"; got "1".');
  vi.stubEnv('ADDRESS_TRUST_PROXY','true');vi.stubEnv('ADDRESS_TRUSTED_PROXIES','');
- expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
+ expect(()=>address('10.0.0.1','203.0.113.5')).toThrow('ADDRESS_TRUST_PROXY=true requires ADDRESS_TRUSTED_PROXIES');
  vi.stubEnv('ADDRESS_TRUSTED_PROXIES',' 10.0.0.1 , 10.0.0.2 ');
  expect(address('10.0.0.1','203.0.113.5, 198.51.100.7, 10.0.0.2')).toBe('198.51.100.7');
  expect(address('192.0.2.4','203.0.113.5')).toBe('192.0.2.4');

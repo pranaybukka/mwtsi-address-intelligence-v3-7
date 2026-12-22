@@ -4,9 +4,9 @@ import {randomBytes,randomUUID,scrypt as derive,scryptSync,timingSafeEqual,creat
 import {cookies} from 'next/headers';
 import fs from 'node:fs';
 import path from 'node:path';
-import {isIP} from 'node:net';
 import {db} from '@/db/connection';
 import {checkLocalMutation} from './api';
+import {canonicalAddress,isTrustedProxy,parseProxyConfig,type ProxyConfig} from './trusted-proxies';
 import type {AuthUser} from './auth-types';
 export const SESSION_COOKIE='mwtsi-session';
 const SESSION_MS=8*60*60*1000;
@@ -73,23 +73,20 @@ export function assertEntitlement(user:AuthUser,key:WorkspaceEntitlement){if(!ha
 export async function currentUser(){return sessionUser((await cookies()).get(SESSION_COOKIE)?.value);}
 const LOGIN_WINDOW_MS=15*60*1000,CLIENT_FAILURE_LIMIT=5,USERNAME_FAILURE_LIMIT=50,KNOWN_CLIENT_MS=30*24*60*60*1000;
 const UNIDENTIFIED_CLIENT='unidentified',PEER_ADDRESS_HEADER='x-mwtsi-peer-address',PEER_ADDRESS_HOOK=Symbol.for('mwtsi.peer-address-hook');
-// Canonical form so differently spelled IPv6 addresses (and IPv4-mapped IPv6) compare equal.
-const ipAddress=(value:string|null|undefined)=>{
- const address=value?.trim().toLowerCase(),kind=address?isIP(address):0;
- if(!address||!kind)return null;
- if(kind===4)return address;
- const [host,zone]=address.split('%'),canonical=new URL(`http://[${host}]`).hostname.slice(1,-1),mapped=/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
- if(mapped){const hi=parseInt(mapped[1],16),lo=parseInt(mapped[2],16);return [hi>>8,hi&255,lo>>8,lo&255].join('.');}
- return zone===undefined?canonical:`${canonical}%${zone}`;
-};
+let proxyConfig:{key:string;config:ProxyConfig}|undefined;
+// Validated on first use and whenever the settings change; an invalid configuration throws, so login fails closed.
+function trustedProxyConfig(){
+ const key=`${process.env.ADDRESS_TRUST_PROXY??''}\n${process.env.ADDRESS_TRUSTED_PROXIES??''}`;
+ if(proxyConfig?.key!==key)proxyConfig={key,config:parseProxyConfig()};
+ return proxyConfig.config;
+}
 // Returns a client address only when it can be trusted, otherwise null.
 export function clientAddress(request:Request){
- const peer=(globalThis as Record<symbol,unknown>)[PEER_ADDRESS_HOOK]?ipAddress(request.headers.get(PEER_ADDRESS_HEADER)):null;
- if(!peer||process.env.ADDRESS_TRUST_PROXY!=='true')return peer;
- const trusted=new Set((process.env.ADDRESS_TRUSTED_PROXIES??'').split(',').map(ipAddress).filter(Boolean));
- if(!trusted.has(peer))return peer;
+ const config=trustedProxyConfig();
+ const peer=(globalThis as Record<symbol,unknown>)[PEER_ADDRESS_HOOK]?canonicalAddress(request.headers.get(PEER_ADDRESS_HEADER)):null;
+ if(!peer||!config.trust||!isTrustedProxy(config,peer))return peer;
  const hops=(request.headers.get('x-forwarded-for')??'').split(',').map(hop=>hop.trim()).filter(Boolean);
- for(let n=hops.length-1;n>=0;n--){const hop=ipAddress(hops[n]);if(!hop)return null;if(!trusted.has(hop))return hop;}
+ for(let n=hops.length-1;n>=0;n--){const hop=canonicalAddress(hops[n]);if(!hop)return null;if(!isTrustedProxy(config,hop))return hop;}
  return null;
 }
 export const revokeKnownClients=(userId:string)=>db().prepare('DELETE FROM auth_login_known_clients WHERE user_id=?').run(userId);

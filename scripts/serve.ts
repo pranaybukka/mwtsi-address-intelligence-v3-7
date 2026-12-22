@@ -3,8 +3,10 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {warmRecordIndex} from '../src/db/record-index';
 import {registerRuntime} from './patch-runtime.mjs';
+import {parseProxyConfig} from '../src/lib/trusted-proxies';
 
 async function main(){
+ parseProxyConfig();
  await registerRuntime(process.cwd(),'supervisor');
  warmRecordIndex();
  const mode=process.argv[2]==='dev'?'dev':'start';
