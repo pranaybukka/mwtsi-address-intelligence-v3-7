@@ -21,7 +21,7 @@ const DEFAULT_BOOTSTRAP_TTL_HOURS=24,MAX_BOOTSTRAP_TTL_HOURS=720,HOUR_MS=60*60*1
 // Invalid values fall back to the 24-hour default so a typo never disables expiry or blocks sign-in.
 export function bootstrapPasswordTtlMs(){
  const raw=process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS?.trim();if(!raw)return DEFAULT_BOOTSTRAP_TTL_HOURS*HOUR_MS;
- const hours=/^\d+(\.\d+)?$/.test(raw)?Number(raw):NaN;if(hours>0&&hours<=MAX_BOOTSTRAP_TTL_HOURS)return Math.round(hours*HOUR_MS);
+ const hours=/^(\d+(\.\d*)?|\.\d+)$/.test(raw)?Number(raw):NaN;if(hours>0&&hours<=MAX_BOOTSTRAP_TTL_HOURS)return Math.round(hours*HOUR_MS);
  console.warn(`[auth] Ignoring MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS="${raw}": use a number of hours above 0 and at most ${MAX_BOOTSTRAP_TTL_HOURS}. One-time passwords expire after ${DEFAULT_BOOTSTRAP_TTL_HOURS} hours.`);
  return DEFAULT_BOOTSTRAP_TTL_HOURS*HOUR_MS;
 }

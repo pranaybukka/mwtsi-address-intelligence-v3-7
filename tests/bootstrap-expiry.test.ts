@@ -42,13 +42,14 @@ it('honours a custom MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS',async()=>{
  at(reset.expiresAt-1);await expect(login('admin',reset.password)).resolves.toBeTruthy();
  at(reset.expiresAt);await expect(login('admin',reset.password)).rejects.toThrow(EXPIRED);
  process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS='0.5';expect(bootstrapPasswordTtlMs()).toBe(HOUR/2);
+ for(const value of ['.5','0.50','0.5','1.']){process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS=value;expect(bootstrapPasswordTtlMs(),value).toBe(value==='1.'?HOUR:HOUR/2);}
  process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS='720';expect(bootstrapPasswordTtlMs()).toBe(720*HOUR);
 });
 
 it('falls back to 24 hours with a warning for invalid TTL values',()=>{
  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
- for(const value of ['0','-1','abc','1e3','721','Infinity','NaN','12h','0x10']){process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS=value;expect(bootstrapPasswordTtlMs(),value).toBe(24*HOUR);}
- expect(warn).toHaveBeenCalledTimes(9);warn.mockClear();
+ for(const value of ['0','-1','abc','1e3','721','Infinity','NaN','12h','0x10','.','0.0']){process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS=value;expect(bootstrapPasswordTtlMs(),value).toBe(24*HOUR);}
+ expect(warn).toHaveBeenCalledTimes(11);warn.mockClear();
  for(const value of ['',' ']){process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS=value;expect(bootstrapPasswordTtlMs()).toBe(24*HOUR);}
  expect(warn).not.toHaveBeenCalled();warn.mockRestore();
 });
