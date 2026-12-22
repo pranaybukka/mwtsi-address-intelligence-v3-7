@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {db} from '@/db/connection';
 import {checkLocalMutation} from './api';
+import {writeOwnerOnlyFile} from './owner-only-file';
 import type {AuthUser} from './auth-types';
 export const SESSION_COOKIE='mwtsi-session';
 const SESSION_MS=8*60*60*1000;
@@ -36,16 +37,17 @@ export function bootstrapSecretPath(){const file=process.env.ADDRESS_DB_PATH||pa
 function bootstrapPassword(){const supplied=process.env.MWTSI_BOOTSTRAP_ADMIN_PASSWORD;if(supplied===undefined||supplied==='')return {password:randomBytes(18).toString('base64url'),supplied:false};validatePassword(supplied);return {password:supplied,supplied:true};}
 const hashSync=(password:string)=>{const salt=randomBytes(16).toString('hex');return 'scrypt$'+salt+'$'+scryptSync(password,salt,64,options).toString('hex');};
 function matchesSync(password:string,hash:string){const [,salt,hex]=hash.split('$');if(!salt||!hex)return false;const key=scryptSync(password,salt,64,options);const expected=Buffer.from(hex,'hex');return expected.length===key.length&&timingSafeEqual(expected,key);}
-function publishBootstrapSecret(username:string,secret:{password:string;supplied:boolean},expiresAt:number){
+function publishBootstrapSecret(username:string,secret:{password:string;supplied:boolean},expiresAt:number,publish:boolean){
  const expires=new Date(expiresAt).toISOString();
+ if(!publish){console.warn(`[auth] Admin "${username}" was given an unpublished one-time password (expires at ${expires}); use npm run create-admin to reset it.`);return;}
  if(secret.supplied){console.warn(`[auth] Admin "${username}" requires a password change; its one-time password is MWTSI_BOOTSTRAP_ADMIN_PASSWORD and expires at ${expires}.`);return;}
  const file=bootstrapSecretPath();
  if(!file){console.warn(`[auth] One-time password for Admin "${username}": ${secret.password} (expires at ${expires}; change it at first sign-in).`);return;}
- fs.writeFileSync(file,`username: ${username}\npassword: ${secret.password}\nexpires: ${expires}\n`,{mode:0o600});fs.chmodSync(file,0o600);
+ try{writeOwnerOnlyFile(file,`username: ${username}\npassword: ${secret.password}\nexpires: ${expires}\n`);}catch(error){console.error('[auth]',error instanceof Error?error.message:error);throw error;}
  console.warn(`[auth] One-time password for Admin "${username}" written to ${file} (owner-only, expires at ${expires}). Sign in and change it; the file is removed after the change.`);
 }
 export function removeBootstrapSecret(username:string){const file=bootstrapSecretPath();if(!file)return;try{const owner=/^username: (.*)$/m.exec(fs.readFileSync(file,'utf8'))?.[1];if(owner?.toLowerCase()===username.toLowerCase())fs.rmSync(file,{force:true});}catch{}}
-function retireLegacyDefaultPassword(){
+function retireLegacyDefaultPassword(publish:boolean){
  if(db().prepare("SELECT value FROM metadata WHERE key='auth-default-password-retired'").get())return;
  db().transaction(()=>{
   if(db().prepare("SELECT value FROM metadata WHERE key='auth-default-password-retired'").get())return;
@@ -53,24 +55,25 @@ function retireLegacyDefaultPassword(){
   for(const row of rows){if(!matchesSync(LEGACY_DEFAULT_PASSWORD,row.password_hash))continue;const secret=bootstrapPassword();
    const hash=hashSync(secret.password);
    db().prepare('UPDATE auth_users SET password_hash=? WHERE id=?').run(hash,row.id);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(row.id);
-   authAudit(null,'DEFAULT_PASSWORD_RETIRED',row.id);publishBootstrapSecret(row.username,secret,recordOneTimePassword(row.id,hash));}
+   authAudit(null,'DEFAULT_PASSWORD_RETIRED',row.id);publishBootstrapSecret(row.username,secret,recordOneTimePassword(row.id,hash),publish);}
   db().prepare("INSERT INTO metadata(key,value) VALUES ('auth-default-password-retired','1')").run();
  }).immediate();
 }
-export function initializeAuth(){
+// publish=false (create-admin) never writes the bootstrap file, so recovery still works when the file cannot be protected.
+export function initializeAuth(publish=true){
  if(!db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())db().transaction(()=>{
   if(db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())return;
   const secret=bootstrapPassword(),id=randomUUID(),hash=hashSync(secret.password);
   db().prepare('INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(id,'admin',hash,'Admin',new Date().toISOString());
   db().prepare("INSERT INTO metadata(key,value) VALUES ('auth-initialized','1')").run();
   db().prepare("INSERT OR IGNORE INTO metadata(key,value) VALUES ('auth-default-password-retired','1')").run();
-  authAudit(null,'BOOTSTRAP_ADMIN_CREATED',id);publishBootstrapSecret('admin',secret,recordOneTimePassword(id,hash));
+  authAudit(null,'BOOTSTRAP_ADMIN_CREATED',id);publishBootstrapSecret('admin',secret,recordOneTimePassword(id,hash),publish);
  }).immediate();
- retireLegacyDefaultPassword();
+ retireLegacyDefaultPassword(publish);
 }
 export function resetAdminBootstrap(username='admin'){
  const name=username.trim().toLowerCase();if(!/^[a-z0-9._-]{1,64}$/.test(name))throw new AccessError('Usernames accept 1-64 letters, numbers, dots, underscores or hyphens',400);
- initializeAuth();const password=randomBytes(18).toString('base64url'),hash=hashSync(password);
+ initializeAuth(false);const password=randomBytes(18).toString('base64url'),hash=hashSync(password);
  const expiresAt=db().transaction(()=>{
   const row=db().prepare('SELECT id FROM auth_users WHERE username=? COLLATE NOCASE').get(name) as {id:string}|undefined;const id=row?.id??randomUUID();
   if(row)db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',group_name=NULL,must_change=1,active=1 WHERE id=?").run(hash,id);

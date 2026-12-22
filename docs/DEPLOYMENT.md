@@ -18,6 +18,16 @@ Upload limits20MB/50k rows and150MB advertised ZIP expansion. XLSX only, no macr
 
 Private/internal service only. No publication or external address transfer was requested or performed. For later database migration implement ReferenceRepository and replace operational SQLite repositories/transactions with equivalent durable semantics. Threshold policy is in domain.ts; review changes in policy with regression validation.
 
+## Bootstrap password file permissions
+
+A new install writes the first Admin's one-time password to `admin-bootstrap-password.txt` beside the database (see [credentials, roles and groups](AUTH_ROLES_AND_GROUPS.md)). The file must be readable only by the account that runs the service.
+
+- **Linux/macOS:** the file is written with mode `0600`.
+- **Windows:** the app first creates the file empty. It looks up the service account's SID with `whoami /user`, then runs `icacls <file> /inheritance:r /grant:r *<SID>:F`, which removes inherited permissions and grants only that account full control. It then reads the ACL back with `icacls <file>`. The password is written only if the ACL has exactly one entry, full control `(F)` for the current account, with nothing inherited.
+- **If the ACL cannot be set or verified** (for example `icacls` is missing, access is denied, or another entry remains), the file is deleted and no password is written. First-Admin creation is rolled back, sign-in returns an error, and the server log says to use `create-admin`. Move `ADDRESS_DB_PATH` to a folder that only the service account can read, then run `npm run create-admin` from a local shell. It prints a fresh one-time password to the console and never writes the file.
+
+Run the service under a dedicated account, not a shared login. Administrators of the machine can still take ownership of any file.
+
 ## v1.8 durable worker and managed snapshots
 
 npm run dev and npm start supervise both the web server and worker. Use durable local disk and a long-running Node service; a browser disconnect does not stop queued jobs. Keep operational database and all registered reference files together in backup/restore. Additive tables preserve existing batches/reviews. Configure MWTSI_ADMIN_TOKEN for reference mutation protection when needed; it does not provide SSO or batch authorization. Use the reference management screen instead of overwriting registered snapshots. See [the workflow/IT runbook](WORKFLOW_MANAGEMENT_v1.8.md) for leases, checkpoints, recovery, retention boundaries and snapshot staging/rollback.
