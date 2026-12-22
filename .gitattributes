@@ -1,0 +1,3 @@
+# Payment-lab assets are pinned by size and SHA-256 in src/payment-lab/asset-manifest.json.
+# Never convert their line endings, so every checkout (Windows or Linux) gets the committed bytes.
+src/payment-lab/assets/** -text

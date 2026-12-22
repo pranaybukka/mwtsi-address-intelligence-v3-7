@@ -32,24 +32,24 @@
     "bytes": 320
   },
   "schemas/head.001.001.03.xsd": {
-    "sha256": "c5a71062ad04a7af4cc178e9946d8c83fe99172fa0f491e0555c7f8903676e62",
-    "bytes": 19040
+    "sha256": "9570a6080bc437361bda85fb589927602be0d20a72d477e0b23218a4c57d3f95",
+    "bytes": 18665
   },
   "schemas/pain.001.001.09.xsd": {
-    "sha256": "de038b373e47b0077b1832ddd81f4b2f1eb25d35721f62da1e38b7f5a09fda24",
-    "bytes": 56918
+    "sha256": "05440a7e84f695e7dbc6677082f43623cd7393881b76a5e8d648ae21d7d728e3",
+    "bytes": 55804
   },
   "schemas/head.001.001.02.xsd": {
-    "sha256": "730d4f342859b57be250b4215973adc36c7e60b0c48f171e1b4b5584dc355247",
-    "bytes": 18842
+    "sha256": "60f4b0abf9da2511e9215a1f5ce92838c788bc64315fe39b9f77613c0f9a4470",
+    "bytes": 18469
   },
   "schemas/pacs.008.001.08.xsd": {
-    "sha256": "cf048155f70cacd03f1f1dfadf66cba8752be93c249c267351782fd6adb023f7",
-    "bytes": 58040
+    "sha256": "9bb360555d1981be8635aa3ed295abfe8b2d221d316193434114ad722107dcde",
+    "bytes": 56920
   },
   "schemas/pacs.009.001.08.xsd": {
-    "sha256": "2f695939eb9be156bf2f14a26fbeb0f3bead73037fb03fd219ad14ceb19905ec",
-    "bytes": 57089
+    "sha256": "b4b01e4af3f47152c84edb04a7e61d33c6929d82ef9ed05e9525177ae74dcb52",
+    "bytes": 56014
   },
   "schemas/sources.json": {
     "sha256": "b9aab1146fad9bf40bb344a8f5dda9936c8c511dd2823ef5be51b584a021d6d4",
