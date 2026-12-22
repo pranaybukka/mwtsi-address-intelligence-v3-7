@@ -2,6 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {existsSync,mkdtempSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {scryptSync} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {db} from '../src/db/connection';
 import {writeOwnerOnlyFile,OwnerOnlyFileError} from '../src/lib/owner-only-file';
@@ -62,6 +63,15 @@ it('on Windows, a bootstrap file that cannot be protected aborts first-Admin cre
  expect(console.error).toHaveBeenCalledWith('[auth]',expect.stringMatching(/npm run create-admin/));
  const reset=resetAdminBootstrap('admin');expect(existsSync(bootstrapSecretPath()!)).toBe(false);
  expect((await login('admin',reset.password)).user).toMatchObject({username:'admin',mustChangePassword:true});
+});
+it.each(['linux','win32'])('on %s, create-admin for another account still publishes the bootstrap file for a new install and a legacy 123456 Admin',async platform=>{
+ if(platform==='win32')windows();vi.spyOn(console,'warn').mockImplementation(()=>{});
+ freshInstall();resetAdminBootstrap('ops');let password=/^password: (.+)$/m.exec(readFileSync(bootstrapSecretPath()!,'utf8'))![1];
+ expect((await login('admin',password)).user.username).toBe('admin');
+ const salt='00'.repeat(16),legacy='scrypt$'+salt+'$'+scryptSync('123456',salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString('hex');
+ db().prepare("UPDATE auth_users SET password_hash=?,must_change=1 WHERE username='admin'").run(legacy);db().prepare("DELETE FROM metadata WHERE key='auth-default-password-retired'").run();
+ resetAdminBootstrap('ops');password=/^password: (.+)$/m.exec(readFileSync(bootstrapSecretPath()!,'utf8'))![1];
+ expect((await login('admin',password)).user).toMatchObject({username:'admin',mustChangePassword:true});
 });
 it('on Windows, the first-install bootstrap file is written after its ACL is verified',async()=>{
  freshInstall();windows();vi.spyOn(console,'warn').mockImplementation(()=>{});initializeAuth();
