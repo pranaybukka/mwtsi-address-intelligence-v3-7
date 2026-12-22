@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEX
 CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions(user_id);
 CREATE TABLE IF NOT EXISTS auth_login_attempts(username TEXT PRIMARY KEY,failures INTEGER NOT NULL,window_start INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS auth_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,actor_id TEXT,actor_username TEXT,action TEXT NOT NULL,target_id TEXT,detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS auth_one_time_passwords(user_id TEXT PRIMARY KEY,password_hash TEXT NOT NULL,expires_at INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS delete_user_one_time_password AFTER DELETE ON auth_users BEGIN DELETE FROM auth_one_time_passwords WHERE user_id=OLD.id; END;
 CREATE INDEX IF NOT EXISTS records_group ON records(batch_id,json_extract(payload,'$.source.Group'));
 
 CREATE TABLE IF NOT EXISTS auth_groups(name TEXT PRIMARY KEY,created_at TEXT NOT NULL);
