@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export class OwnerOnlyFileError extends Error {}
-const run=(command:string,args:string[],cwd?:string)=>execFileSync(command,args,{cwd,encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:15000});
+// Absolute System32 paths: Windows searches the working directory before PATH, and icacls runs in the database folder.
+const system32=(tool:string)=>path.win32.join(process.env.SystemRoot||process.env.windir||'C:\\Windows','System32',tool+'.exe');
+const run=(tool:'whoami'|'icacls',args:string[],cwd?:string)=>execFileSync(system32(tool),args,{cwd,encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:15000});
 
 // `whoami /user /fo csv /nh` prints "domain\name","S-1-5-...".
 function currentWindowsAccount(){
