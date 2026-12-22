@@ -1,5 +1,9 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {spawnSync} from 'node:child_process';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {clientAddress} from '../src/lib/auth';
 import {POST as signIn} from '../src/app/api/auth/login/route';
 import {isTrustedProxy,parseProxyConfig,ProxyConfigError} from '../src/lib/trusted-proxies';
@@ -74,4 +78,22 @@ it('refuses to start the server with an invalid proxy configuration',()=>{
  const run=spawnSync(process.execPath,['--import','tsx','scripts/serve.ts','start'],{env:{...process.env,ADDRESS_TRUST_PROXY:'true',ADDRESS_TRUSTED_PROXIES:'10.0.0.0/40'},encoding:'utf8',timeout:60000});
  expect(run.status).toBe(1);
  expect(run.stderr).toContain('ADDRESS_TRUSTED_PROXIES entry "10.0.0.0/40" has an invalid prefix length (expected 0-32).');
+},70000);
+
+it('keeps IPv6 ranges from trusting IPv4 peers',()=>{
+ const config=parseProxyConfig({ADDRESS_TRUST_PROXY:'true',ADDRESS_TRUSTED_PROXIES:'::/0'},()=>{});
+ expect(isTrustedProxy(config,'2001:db8::1')).toBe(true);
+ for(const peer of ['1.2.3.4','10.0.0.1'])expect(isTrustedProxy(config,peer)).toBe(false);
+ scope[PEER_HOOK]=true;configure('true','::/0');vi.spyOn(console,'warn').mockImplementation(()=>{});
+ expect(address('::ffff:198.51.100.4','203.0.113.5')).toBe('198.51.100.4');
+});
+
+it('validates proxy settings from .env files at startup',()=>{
+ const dir=mkdtempSync(path.join(tmpdir(),'mwtsi-proxy-env-'));
+ try{
+  writeFileSync(path.join(dir,'.env.local'),'ADDRESS_TRUSTED_PROXIES=10.0.0.0/8,proxy.internal\n');
+  const run=spawnSync(process.execPath,['--import',pathToFileURL(require.resolve('tsx')).href,path.resolve('scripts/serve.ts'),'start'],{cwd:dir,env:{...process.env,NODE_ENV:'production',ADDRESS_TRUST_PROXY:'true',ADDRESS_TRUSTED_PROXIES:undefined},encoding:'utf8',timeout:60000});
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('ADDRESS_TRUSTED_PROXIES entry "proxy.internal" is not a valid IP address or CIDR range.');
+ }finally{rmSync(dir,{recursive:true,force:true});}
 },70000);
