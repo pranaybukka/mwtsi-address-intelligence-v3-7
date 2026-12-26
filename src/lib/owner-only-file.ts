@@ -14,26 +14,48 @@ function currentWindowsAccount(){
  return {name:match[1].toLowerCase(),sid:match[2]};
 }
 // icacls lists one ACE per line ("<name> <ace>", then indented "<ace>") followed by a blank line and a localized summary.
-// It runs in the file's folder with the ASCII file name, so a folder name in a multibyte console code page can't shift the parsing.
-function windowsAces(dir:string,name:string){
- const [entries]=run('icacls',[name],dir).replace(/\r/g,'').split(/\n\s*\n/);
+// It runs in the parent folder with an ASCII name, so a folder name in a multibyte console code page can't shift the parsing.
+function windowsAces(cwd:string,name:string){
+ const [entries]=run('icacls',[name],cwd).replace(/\r/g,'').split(/\n\s*\n/);
  return entries.split('\n').map((line,index)=>(index===0?line.slice(name.length):line).trim()).filter(Boolean);
 }
-function restrictToCurrentWindowsUser(file:string){
- const account=currentWindowsAccount(),dir=path.dirname(file),name=path.basename(file);
- run('icacls',[name,'/inheritance:r','/grant:r',`*${account.sid}:F`],dir);
- const aces=windowsAces(dir,name),only=aces.length===1?/^(.+):\(F\)$/.exec(aces[0]):null,principal=only?.[1].toLowerCase();
- if(!principal||(principal!==account.name&&principal!==`*${account.sid}`.toLowerCase()))throw new Error(`unexpected ACL: ${aces.join(', ')||'none'}`);
+type Account={name:string;sid:string};
+// The ACL must be exactly one explicit (non-inherited) ACE: full control for the current account.
+function verifyOnlyCurrentUser(account:Account,cwd:string,name:string,rights:string){
+ const aces=windowsAces(cwd,name),only=aces.length===1?/^(.+):(\(.+\))$/.exec(aces[0]):null,principal=only?.[1].toLowerCase();
+ if(!principal||only![2]!==rights||(principal!==account.name&&principal!==`*${account.sid}`.toLowerCase()))throw new Error(`unexpected ACL on ${name}: ${aces.join(', ')||'none'}`);
+}
+function restrictToCurrentUser(account:Account,cwd:string,name:string,folder:boolean){
+ run('icacls',[name,'/inheritance:r','/grant:r',`*${account.sid}:${folder?'(OI)(CI)F':'F'}`],cwd);
+ verifyOnlyCurrentUser(account,cwd,name,folder?'(OI)(CI)(F)':'(F)');
+}
+// The secret is written only inside a staging folder whose ACL was set and verified before the file existed,
+// so no handle opened through inherited permissions can reach it. A rename within the same folder keeps it
+// on one volume, and the moved file keeps its explicit ACL, which is checked again at the final path.
+function writeWindowsOwnerOnlyFile(file:string,contents:string){
+ const dir=path.dirname(file),name=path.basename(file);let staging:string|undefined;
+ fs.rmSync(file,{force:true});
+ try{
+  const account=currentWindowsAccount();
+  staging=fs.mkdtempSync(path.join(dir,`.${name}.`));const stagingName=path.basename(staging);
+  restrictToCurrentUser(account,dir,stagingName,true);
+  if(fs.readdirSync(staging).length)throw new Error(`${stagingName} changed before its ACL was set`);
+  const staged=path.join(staging,name);
+  fs.closeSync(fs.openSync(staged,'wx'));
+  restrictToCurrentUser(account,staging,name,false);
+  fs.writeFileSync(staged,contents,{flag:'r+'});
+  fs.renameSync(staged,file);
+  verifyOnlyCurrentUser(account,dir,name,'(F)');
+  if(fs.readFileSync(file,'utf8')!==contents)throw new Error(`${name} does not match what was written`);
+ }catch(error){
+  fs.rmSync(file,{force:true});
+  throw new OwnerOnlyFileError(`Could not restrict ${file} to the current Windows user (${error instanceof Error?error.message:String(error)}). The one-time Admin password was not written. Run "npm run create-admin" from a local shell to get it on the console, and keep ADDRESS_DB_PATH in a folder only the service account can read.`);
+ }finally{if(staging)fs.rmSync(staging,{recursive:true,force:true});}
 }
 
 // Writes a secret readable only by the current OS account: mode 0600 on Linux/macOS, an explicit
 // non-inherited ACL on Windows that is applied and verified before any secret byte is written.
 export function writeOwnerOnlyFile(file:string,contents:string){
  if(process.platform!=='win32'){fs.writeFileSync(file,contents,{mode:0o600});fs.chmodSync(file,0o600);return;}
- fs.rmSync(file,{force:true});fs.closeSync(fs.openSync(file,'wx'));
- try{restrictToCurrentWindowsUser(file);}catch(error){
-  fs.rmSync(file,{force:true});
-  throw new OwnerOnlyFileError(`Could not restrict ${file} to the current Windows user (${error instanceof Error?error.message:String(error)}). The one-time Admin password was not written. Run "npm run create-admin" from a local shell to get it on the console, and keep ADDRESS_DB_PATH in a folder only the service account can read.`);
- }
- const fd=fs.openSync(file,'r+');try{fs.writeSync(fd,contents);fs.ftruncateSync(fd,Buffer.byteLength(contents));}finally{fs.closeSync(fd);}
+ writeWindowsOwnerOnlyFile(file,contents);
 }
