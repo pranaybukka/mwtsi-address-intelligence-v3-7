@@ -1,4 +1,4 @@
-import {afterEach,expect,it,vi} from 'vitest';
+import {afterEach,describe,expect,it,vi} from 'vitest';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -6,7 +6,8 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {clientAddress} from '../src/lib/auth';
 import {POST as signIn} from '../src/app/api/auth/login/route';
-import {isTrustedProxy,parseProxyConfig,ProxyConfigError} from '../src/lib/trusted-proxies';
+import {isTrustedProxy,parseProxyConfig,proxyConfig,ProxyConfigError} from '../src/lib/trusted-proxies';
+import {register} from '../src/instrumentation';
 const PEER_HOOK=Symbol.for('mwtsi.peer-address-hook');
 const scope=globalThis as Record<symbol,unknown>;
 const address=(peer:string,forwarded?:string)=>clientAddress(new Request('http://localhost/api/auth/login',{headers:{'x-mwtsi-peer-address':peer,...(forwarded?{'X-Forwarded-For':forwarded}:{})}}));
@@ -97,3 +98,41 @@ it('validates proxy settings from .env files at startup',()=>{
   expect(run.stderr).toContain('ADDRESS_TRUSTED_PROXIES entry "proxy.internal" is not a valid IP address or CIDR range.');
  }finally{rmSync(dir,{recursive:true,force:true});}
 },70000);
+
+describe('instrumentation register()',()=>{
+ it.each([
+  ['yes',undefined,'ADDRESS_TRUST_PROXY must be "true" or "false"; got "yes".'],
+  ['true','10.0.0.0/33','ADDRESS_TRUSTED_PROXIES entry "10.0.0.0/33" has an invalid prefix length (expected 0-32).'],
+  ['true',undefined,'ADDRESS_TRUST_PROXY=true requires ADDRESS_TRUSTED_PROXIES'],
+ ])('stops server startup for ADDRESS_TRUST_PROXY=%s ADDRESS_TRUSTED_PROXIES=%s',async(trust,proxies,message)=>{
+  const exit=vi.spyOn(process,'exit').mockImplementation((()=>undefined) as never),error=vi.spyOn(console,'error').mockImplementation(()=>{});
+  vi.stubEnv('NEXT_RUNTIME','nodejs');configure(trust,proxies);
+  await register();
+  expect(exit).toHaveBeenCalledWith(1);
+  expect(error.mock.calls[0][0]).toContain(`MWTSI startup: ${message}`);
+ });
+ it('starts with the secure defaults and with a valid configuration',async()=>{
+  const exit=vi.spyOn(process,'exit').mockImplementation((()=>undefined) as never);
+  vi.stubEnv('NEXT_RUNTIME','nodejs');configure(undefined,undefined);
+  await expect(register()).resolves.toBeUndefined();
+  expect(proxyConfig()).toEqual({trust:false,proxies:null});
+  scope[PEER_HOOK]=true;
+  expect(address('10.0.0.1','203.0.113.5')).toBe('10.0.0.1');
+  configure('true','10.0.0.0/24');
+  await expect(register()).resolves.toBeUndefined();
+  expect(address('10.0.0.1','203.0.113.5')).toBe('203.0.113.5');
+  expect(exit).not.toHaveBeenCalled();
+ });
+ it('skips the edge runtime',async()=>{
+  vi.stubEnv('NEXT_RUNTIME','edge');configure('yes',undefined);
+  await expect(register()).resolves.toBeUndefined();
+ });
+ it('logs the trust-disabled warning once per process across the hook and sign-in',async()=>{
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  vi.stubEnv('NEXT_RUNTIME','nodejs');configure('false','10.77.0.0/16');scope[PEER_HOOK]=true;
+  await register();
+  expect(address('10.77.0.1','203.0.113.5')).toBe('10.77.0.1');
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0][0]).toContain('ADDRESS_TRUSTED_PROXIES is set but ADDRESS_TRUST_PROXY is not "true"');
+ });
+});

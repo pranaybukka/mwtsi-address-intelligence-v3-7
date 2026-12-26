@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {db} from '@/db/connection';
 import {checkLocalMutation} from './api';
-import {canonicalAddress,isTrustedProxy,parseProxyConfig,type ProxyConfig} from './trusted-proxies';
+import {canonicalAddress,isTrustedProxy,proxyConfig} from './trusted-proxies';
 import type {AuthUser} from './auth-types';
 export const SESSION_COOKIE='mwtsi-session';
 const SESSION_MS=8*60*60*1000;
@@ -73,16 +73,10 @@ export function assertEntitlement(user:AuthUser,key:WorkspaceEntitlement){if(!ha
 export async function currentUser(){return sessionUser((await cookies()).get(SESSION_COOKIE)?.value);}
 const LOGIN_WINDOW_MS=15*60*1000,CLIENT_FAILURE_LIMIT=5,USERNAME_FAILURE_LIMIT=50,KNOWN_CLIENT_MS=30*24*60*60*1000;
 const UNIDENTIFIED_CLIENT='unidentified',PEER_ADDRESS_HEADER='x-mwtsi-peer-address',PEER_ADDRESS_HOOK=Symbol.for('mwtsi.peer-address-hook');
-let proxyConfig:{key:string;config:ProxyConfig}|undefined;
-// Validated on first use and whenever the settings change; an invalid configuration throws, so login fails closed.
-function trustedProxyConfig(){
- const key=`${process.env.ADDRESS_TRUST_PROXY??''}\n${process.env.ADDRESS_TRUSTED_PROXIES??''}`;
- if(proxyConfig?.key!==key)proxyConfig={key,config:parseProxyConfig()};
- return proxyConfig.config;
-}
 // Returns a client address only when it can be trusted, otherwise null.
 export function clientAddress(request:Request){
- const config=trustedProxyConfig();
+ // Backstop for servers that skipped startup validation: an invalid configuration throws, so login fails closed.
+ const config=proxyConfig();
  const peer=(globalThis as Record<symbol,unknown>)[PEER_ADDRESS_HOOK]?canonicalAddress(request.headers.get(PEER_ADDRESS_HEADER)):null;
  if(!peer||!config.trust||!isTrustedProxy(config,peer))return peer;
  const hops=(request.headers.get('x-forwarded-for')??'').split(',').map(hop=>hop.trim()).filter(Boolean);

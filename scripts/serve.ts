@@ -10,7 +10,8 @@ async function main(){
  const {loadEnvConfig,resetEnv}=await import('@next/env');
  // Validate with the .env files Next will load, then restore the supervisor's own environment.
  loadEnvConfig(process.cwd(),mode==='dev',{info(){},error(){}});
- try{parseProxyConfig();}finally{resetEnv();}
+ // Silent here: the web server's instrumentation hook logs any warning.
+ try{parseProxyConfig(process.env,()=>{});}finally{resetEnv();}
  await registerRuntime(process.cwd(),'supervisor');
  warmRecordIndex();
  let stopping=false;let worker:ReturnType<typeof spawn>;let restart:ReturnType<typeof setTimeout>|undefined;

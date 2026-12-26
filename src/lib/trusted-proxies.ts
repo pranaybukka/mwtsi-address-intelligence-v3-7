@@ -45,3 +45,23 @@ export function parseProxyConfig(env:ProxyEnv=process.env,warn:(message:string)=
 }
 
 export const isTrustedProxy=(config:ProxyConfig,address:string)=>config.proxies?.[family(address)].check(address,family(address))??false;
+
+const CACHE=Symbol.for('mwtsi.proxy-config');
+// One validated configuration per process, shared by the instrumentation hook and route bundles, so the warning is logged once.
+export function proxyConfig(env:ProxyEnv=process.env){
+ const key=`${env.ADDRESS_TRUST_PROXY??''}\n${env.ADDRESS_TRUSTED_PROXIES??''}`,scope=globalThis as Record<symbol,{key:string;config:ProxyConfig}|undefined>,cached=scope[CACHE];
+ if(cached?.key===key)return cached.config;
+ const config=parseProxyConfig(env);
+ scope[CACHE]={key,config};
+ return config;
+}
+
+// For the instrumentation hook: Next logs a failed register() but keeps running and answers every request with 500, so exit instead.
+export function validateProxyConfigOrExit(){
+ try{proxyConfig();}
+ catch(error){
+  if(!(error instanceof ProxyConfigError))throw error;
+  console.error(`MWTSI startup: ${error.message}`);
+  process.exit(1);
+ }
+}
