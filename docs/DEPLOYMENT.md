@@ -31,6 +31,24 @@ A new install writes the first Admin's one-time password to `admin-bootstrap-pas
   The password is only ever written inside the locked folder, so no handle opened through the database folder's inherited permissions can reach it. The app always tries to remove the staging folder; if Windows blocks that, it logs a warning and keeps the published file.
 - **If any step fails** (for example `icacls` is missing, access is denied, another entry remains, the rename fails, or the content doesn't match), the file and the staging folder are deleted and no password is left on disk. First-Admin creation is rolled back, sign-in returns an error, and the server log says to use `create-admin`. Move `ADDRESS_DB_PATH` to a folder that only the service account can read, then run `npm run create-admin` from a local shell. It prints a fresh one-time password to the console. If it can't protect a bootstrap file either, it logs the error and continues without writing one.
 
+### Checking it on a Windows machine
+
+`scripts\verify-windows-bootstrap-acl.ps1` runs the real code on Windows with the real `whoami` and `icacls`, then checks the results with `Get-Acl` and `icacls`. It needs Node 24 and `npm ci`, and no administrator rights. From the repository root:
+
+```powershell
+npm ci
+powershell -ExecutionPolicy Bypass -File scripts\verify-windows-bootstrap-acl.ps1
+```
+
+It works in a new folder under `%TEMP%` that it removes at the end, and it never touches `ADDRESS_DB_PATH` or `data\`. It prints `PASS` or `FAIL` for each check and exits with code 1 if any check fails. It checks:
+
+- The staging folder, the file inside it and the final file: inheritance removed, and the only entry is full control for the current user (`Get-Acl` and `icacls`).
+- The final file's content matches, and no staging folder is left.
+- Failures leave no file, no staging folder and no secret on disk, and the error names `create-admin`. It tests a real denial (the user can't create folders next to the target), a simulated rename failure after the secret is written, and simulated missing `whoami`/`icacls`.
+- `create-admin ops` on an empty data folder: the bootstrap file is owner-only, and the printed password appears once and signs in. The file's password isn't printed, and it signs in as `admin`.
+
+The Node part is `scripts/verify-windows-bootstrap-acl.ts`. It calls `writeOwnerOnlyFile` and `login` from `src/lib`, and hooks `fs.renameSync` only to read the staging folder's ACL just before the file is moved out.
+
 Run the service under a dedicated account, not a shared login. Administrators of the machine can still take ownership of any file.
 
 ## v1.8 durable worker and managed snapshots
