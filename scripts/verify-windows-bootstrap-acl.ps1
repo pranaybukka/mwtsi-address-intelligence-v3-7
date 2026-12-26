@@ -107,27 +107,33 @@ try {
   $folder = Join-Path $work 'tools'; New-Item -ItemType Directory -Path $folder | Out-Null
   Test-LeftNothing 'simulated missing whoami/icacls' $folder (Invoke-Helper @('fail-tools', (Join-Path $folder 'admin-bootstrap-password.txt')))
 
-  # 4. create-admin end to end on an empty data folder.
-  $data = Join-Path $work 'data'; $env:ADDRESS_DB_PATH = Join-Path $data 'address.db'
+  # 4. create-admin end to end on empty data folders: the default admin, then another account.
   if ($env:MWTSI_BOOTSTRAP_ADMIN_PASSWORD) { Write-Warning 'MWTSI_BOOTSTRAP_ADMIN_PASSWORD is set, so no bootstrap file will be written.' }
-  $output = (& $tsx (Join-Path $root 'scripts\create-admin.ts') 'ops' 2>&1 | Out-String)
-  Report 'create-admin - exits 0' ($LASTEXITCODE -eq 0) $output
-  $printed = [regex]::Matches($output, 'one-time password: (\S+)')
-  Report 'create-admin - prints one one-time password' ($printed.Count -eq 1)
-  $opsPassword = if ($printed.Count -eq 1) { $printed[0].Groups[1].Value } else { '' }
-  Report 'create-admin - password appears once in the output' ($opsPassword -and ([regex]::Matches($output, [regex]::Escape($opsPassword))).Count -eq 1)
-  $bootstrap = Join-Path $data 'admin-bootstrap-password.txt'
-  if (Test-Path -LiteralPath $bootstrap) {
-    $p = Get-OwnerOnlyProblems (Get-AclReport $bootstrap) $false; Report 'create-admin - bootstrap file: inheritance removed, only the current user with FullControl' ($p.Count -eq 0) ($p -join '; ')
-    $adminPassword = ([regex]::Match([IO.File]::ReadAllText($bootstrap), '(?m)^password: (\S+)')).Groups[1].Value
-    Report 'create-admin - bootstrap file password is not in the output' ($adminPassword -and -not $output.Contains($adminPassword))
-    $login = Invoke-Helper @('login', 'admin', $adminPassword)
-    Report 'create-admin - bootstrap file password signs in as admin and must be changed' ($login.ok -and $login.mustChangePassword) "$($login.error)"
-  } else { Report 'create-admin - bootstrap file written' $false }
-  $login = Invoke-Helper @('login', 'ops', $opsPassword)
-  Report 'create-admin - printed password signs in as ops and must be changed' ($login.ok -and $login.mustChangePassword) "$($login.error)"
-  $left = @(Get-ChildItem -LiteralPath $data -Force -Directory)
-  Report 'create-admin - no staging folder left' ($left.Count -eq 0) (($left | ForEach-Object Name) -join ', ')
+  foreach ($account in @('admin', 'ops')) {
+    $name = "create-admin $account"
+    $data = Join-Path $work "data-$account"; $env:ADDRESS_DB_PATH = Join-Path $data 'address.db'
+    $createArgs = @(Join-Path $root 'scripts\create-admin.ts'); if ($account -ne 'admin') { $createArgs += $account }
+    $output = (& $tsx @createArgs 2>&1 | Out-String)
+    Report "$name - exits 0" ($LASTEXITCODE -eq 0) $output
+    $printed = [regex]::Matches($output, 'one-time password: (\S+)')
+    Report "$name - prints one one-time password" ($printed.Count -eq 1)
+    $password = if ($printed.Count -eq 1) { $printed[0].Groups[1].Value } else { '' }
+    Report "$name - password appears once in the output" ($password -and ([regex]::Matches($output, [regex]::Escape($password))).Count -eq 1)
+    $login = Invoke-Helper @('login', $account, $password)
+    Report "$name - printed password signs in and must be changed" ($login.ok -and $login.mustChangePassword) "$($login.error)"
+    $bootstrap = Join-Path $data 'admin-bootstrap-password.txt'
+    if ($account -eq 'admin') {
+      Report "$name - no stale bootstrap file is left" (-not (Test-Path -LiteralPath $bootstrap))
+    } elseif (Test-Path -LiteralPath $bootstrap) {
+      $p = Get-OwnerOnlyProblems (Get-AclReport $bootstrap) $false; Report "$name - bootstrap file: inheritance removed, only the current user with FullControl" ($p.Count -eq 0) ($p -join '; ')
+      $adminPassword = ([regex]::Match([IO.File]::ReadAllText($bootstrap), '(?m)^password: (\S+)')).Groups[1].Value
+      Report "$name - bootstrap file password is not in the output" ($adminPassword -and -not $output.Contains($adminPassword))
+      $login = Invoke-Helper @('login', 'admin', $adminPassword)
+      Report "$name - bootstrap file password signs in as admin and must be changed" ($login.ok -and $login.mustChangePassword) "$($login.error)"
+    } else { Report "$name - bootstrap file for admin written" $false }
+    $left = @(Get-ChildItem -LiteralPath $data -Force -Directory)
+    Report "$name - no staging folder left" ($left.Count -eq 0) (($left | ForEach-Object Name) -join ', ')
+  }
 } catch {
   Report 'script error' $false "$_"
 } finally {

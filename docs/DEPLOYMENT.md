@@ -45,7 +45,8 @@ It works in a new folder under `%TEMP%` that it removes at the end, and it never
 - The staging folder, the file inside it and the final file: inheritance removed, and the only entry is full control for the current user (`Get-Acl` and `icacls`).
 - The final file's content matches, and no staging folder is left.
 - Failures leave no file, no staging folder and no secret on disk, and the error names `create-admin`. It tests a real denial (the user can't create folders next to the target), a simulated rename failure after the secret is written, and simulated missing `whoami`/`icacls`.
-- `create-admin ops` on an empty data folder: the bootstrap file is owner-only, and the printed password appears once and signs in. The file's password isn't printed, and it signs in as `admin`.
+- `create-admin` on an empty data folder: the printed password appears once and signs in, and no bootstrap file is left behind.
+- `create-admin ops` on an empty data folder: the bootstrap file for `admin` is owner-only, and the printed password appears once and signs in. The file's password isn't printed, and it signs in as `admin`.
 
 The Node part is `scripts/verify-windows-bootstrap-acl.ts`. It calls `writeOwnerOnlyFile` and `login` from `src/lib`, and hooks `fs.renameSync` only to read the staging folder's ACL just before the file is moved out.
 
