@@ -66,11 +66,11 @@ The separate **v3.6 signing preparation kit** contains a verified v3.5.1 source 
 
 `src/payment-lab/asset-manifest.json` pins every file under `src/payment-lab/assets/` by exact size and SHA-256. The asset route rereads the file on each request, rejects it with HTTP 500 if the bytes differ from the manifest, and sends `Content-Length` from the verified bytes.
 
-`.gitattributes` marks `src/payment-lab/assets/**` as `-text`, so Git never converts line endings for these files regardless of `core.autocrlf`. Windows and Linux checkouts therefore contain the committed bytes. `-text` is used rather than `eol=lf` because the manifest pins exact bytes, including binary files such as `xmllint.wasm` and the BIC JSON; `-text` stores and restores them unchanged instead of rewriting them. The five ISO 20022 XSDs are committed with LF line endings. The `sha256` values in `schemas/sources.json` record the original CRLF downloads from iso20022.org, so they are one byte per line larger than the committed copies and do not match them.
+`.gitattributes` marks `src/payment-lab/assets/**` as `-text`, so Git never converts line endings for these files regardless of `core.autocrlf`. Windows and Linux checkouts therefore contain the committed bytes. `-text` is used rather than `eol=lf` because the manifest pins exact bytes, including binary files such as `xmllint.wasm` and the BIC JSON; `-text` stores and restores them unchanged instead of rewriting them. The five ISO 20022 XSDs are the official iso20022.org downloads, byte for byte, with their original CRLF line endings. Their SHA-256 must equal the trusted hash in `schemas/sources.json`; do not change those hashes, and do not convert the files to LF.
 
-There is no manifest generator script. After changing an asset, update its `bytes` and `sha256` in the manifest from the committed file, then run `npx vitest run tests/payment-lab.test.ts`. The test fails if any asset is unlisted, differs from its manifest entry, or is not covered by the `-text` rule.
+There is no manifest generator script. After changing an asset, update its `bytes` and `sha256` in the manifest from the committed file, then run `npx vitest run tests/payment-lab.test.ts`. The test fails if any asset is unlisted, differs from its manifest entry, is not covered by the `-text` rule, or if an XSD no longer matches its `sources.json` hash.
 
-An existing Windows checkout made with `core.autocrlf=true` before this rule may still hold CRLF copies, which the route now refuses to serve. Git does not rewrite them on its own because it treats the files as unchanged. Commit or stash any local asset edits, then re-check out the assets from the repository root:
+A checkout made before this rule may still hold LF copies of the XSDs, which the route now refuses to serve. This affects any platform. Git does not rewrite them on its own because it treats the files as unchanged. Commit or stash any local asset edits, then re-check out the assets from the repository root:
 
 ```
 rm -r src/payment-lab/assets        # PowerShell: Remove-Item -Recurse src/payment-lab/assets
@@ -78,7 +78,7 @@ git checkout -- src/payment-lab/assets
 npx vitest run tests/payment-lab.test.ts
 ```
 
-If you are committing assets that were added with CRLF before this rule, run `git add --renormalize src/payment-lab/assets` and review the result; with `-text` it stages the working-tree bytes unchanged.
+Check the result with `git ls-files --eol src/payment-lab/assets/schemas`: each XSD should show `i/crlf w/crlf attr/-text`. Never run `git add --renormalize` with an older Git configuration that lacks this rule, because it would convert the XSDs to LF.
 
 ## Verification
 
