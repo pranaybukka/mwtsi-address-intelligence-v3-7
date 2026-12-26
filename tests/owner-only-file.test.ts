@@ -116,6 +116,12 @@ it.each(['linux','win32'])('on %s, create-admin for another account still publis
  resetAdminBootstrap('ops');password=/^password: (.+)$/m.exec(readFileSync(bootstrapSecretPath()!,'utf8'))![1];
  expect((await login('admin',password)).user).toMatchObject({username:'admin',mustChangePassword:true});
 });
+it.each(['linux','win32'])('on %s, create-admin for admin on a new install leaves no stale bootstrap file, and the printed password signs in',async platform=>{
+ if(platform==='win32')windows();vi.spyOn(console,'warn').mockImplementation(()=>{});
+ freshInstall();const reset=resetAdminBootstrap();
+ expect(existsSync(bootstrapSecretPath()!)).toBe(false);expect(readdirSync(path.dirname(bootstrapSecretPath()!)).filter(name=>name.startsWith('.admin-bootstrap-password.txt.'))).toEqual([]);
+ expect((await login('admin',reset.password)).user).toMatchObject({username:'admin',mustChangePassword:true});
+});
 it('on Windows, the first-install bootstrap file is written after its ACL is verified',async()=>{
  freshInstall();windows();vi.spyOn(console,'warn').mockImplementation(()=>{});initializeAuth();
  expect(log.map(event=>event.state)).toEqual(['folder:','folder:','file:','file:',expect.stringMatching(/^file:username: admin\npassword: /)]);const password=/^password: (.+)$/m.exec(readFileSync(bootstrapSecretPath()!,'utf8'))![1];

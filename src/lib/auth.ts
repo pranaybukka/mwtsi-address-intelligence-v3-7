@@ -80,6 +80,7 @@ export function resetAdminBootstrap(username='admin'){
   db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(id);db().prepare('DELETE FROM auth_login_attempts WHERE username=?').run(name);authAudit(null,'ADMIN_RESET_BY_CLI',id);
   return recordOneTimePassword(id,hash);
  }).immediate();
+ removeBootstrapSecret(name);
  return {username:name,password,expiresAt};
 }
 export function validatePassword(value:unknown):asserts value is string {if(typeof value!=='string'||value.length<12||value.length>128)throw new AccessError('Use a password of 12 to 128 characters',400);}
