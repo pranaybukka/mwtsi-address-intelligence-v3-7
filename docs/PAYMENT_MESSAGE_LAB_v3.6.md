@@ -70,7 +70,7 @@ The separate **v3.6 signing preparation kit** contains a verified v3.5.1 source 
 
 There is no manifest generator script. After changing an asset, update its `bytes` and `sha256` in the manifest from the committed file, then run `npx vitest run tests/payment-lab.test.ts`. The test fails if any asset is unlisted, differs from its manifest entry, is not covered by the `-text` rule, or if an XSD no longer matches its `sources.json` hash.
 
-A checkout made before this rule may still hold LF copies of the XSDs, which the route now refuses to serve. This affects any platform. Git does not rewrite them on its own because it treats the files as unchanged. Commit or stash any local asset edits, then re-check out the assets from the repository root:
+When an existing checkout made with `core.autocrlf=true` (the Git for Windows default) pulls this rule, Git writes the XSDs with their committed CRLF bytes. Other text assets checked out earlier keep their converted CRLF copies, so `git status` lists them as modified and the route refuses to serve them. Commit or stash any local asset edits, then re-check out the assets from the repository root:
 
 ```
 rm -r src/payment-lab/assets        # PowerShell: Remove-Item -Recurse src/payment-lab/assets
@@ -78,7 +78,7 @@ git checkout -- src/payment-lab/assets
 npx vitest run tests/payment-lab.test.ts
 ```
 
-Check the result with `git ls-files --eol src/payment-lab/assets/schemas`: each XSD should show `i/crlf w/crlf attr/-text`. Never run `git add --renormalize` with an older Git configuration that lacks this rule, because it would convert the XSDs to LF.
+Afterwards `git status` should list no assets, and `git ls-files --eol src/payment-lab/assets/schemas` should show `i/crlf w/crlf attr/-text` for each XSD. Do not use `git add --renormalize` for this: with `-text` it stages the converted working copies instead of restoring the committed bytes.
 
 ## Verification
 
