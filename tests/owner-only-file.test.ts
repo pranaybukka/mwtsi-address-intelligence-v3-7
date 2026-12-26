@@ -87,6 +87,12 @@ it.each<[string,()=>void]>([
  expect(()=>writeOwnerOnlyFile(file,SECRET)).toThrow(OwnerOnlyFileError);
  expect(log.slice(0,4).every(event=>!event.state.includes('Secret-value'))).toBe(true);expect(readdirSync(dir)).toEqual([]);
 });
+it('keeps the published file when the staging folder cannot be removed',()=>{
+ windows();const remove=fs.rmSync;vi.spyOn(console,'warn').mockImplementation(()=>{});
+ vi.spyOn(fs,'rmSync').mockImplementation(((target:string,options?:{recursive?:boolean})=>{if(options?.recursive)throw new Error('EBUSY: resource busy');return remove(target,options);}) as never);
+ writeOwnerOnlyFile(file,SECRET);
+ expect(readFileSync(file,'utf8')).toBe(SECRET);expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/Could not remove .*EBUSY/));
+});
 it.each(['linux','darwin'])('on %s keeps the 0600 mode and runs no Windows commands',platform=>{
  Object.defineProperty(process,'platform',{value:platform});writeOwnerOnlyFile(file,SECRET);
  expect(exec).not.toHaveBeenCalled();expect(readFileSync(file,'utf8')).toBe(SECRET);expect(statSync(file).mode&0o777).toBe(0o600);

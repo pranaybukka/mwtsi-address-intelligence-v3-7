@@ -28,7 +28,7 @@ A new install writes the first Admin's one-time password to `admin-bootstrap-pas
   2. Creates the empty file inside that folder, runs `icacls <file> /inheritance:r /grant:r *<SID>:F` and checks that the file has exactly one explicit entry, `(F)` for the current account, with nothing inherited.
   3. Writes the password, renames the file to its final path (same volume, so it keeps its ACL), then checks the final file's ACL again and reads it back to confirm the content.
 
-  The password is only ever written inside the locked folder, so no handle opened through the database folder's inherited permissions can reach it. The staging folder is always removed.
+  The password is only ever written inside the locked folder, so no handle opened through the database folder's inherited permissions can reach it. The app always tries to remove the staging folder; if Windows blocks that, it logs a warning and keeps the published file.
 - **If any step fails** (for example `icacls` is missing, access is denied, another entry remains, the rename fails, or the content doesn't match), the file and the staging folder are deleted and no password is left on disk. First-Admin creation is rolled back, sign-in returns an error, and the server log says to use `create-admin`. Move `ADDRESS_DB_PATH` to a folder that only the service account can read, then run `npm run create-admin` from a local shell. It prints a fresh one-time password to the console. If it can't protect a bootstrap file either, it logs the error and continues without writing one.
 
 Run the service under a dedicated account, not a shared login. Administrators of the machine can still take ownership of any file.

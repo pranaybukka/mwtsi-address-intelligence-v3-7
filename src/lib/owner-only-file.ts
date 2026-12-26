@@ -50,7 +50,10 @@ function writeWindowsOwnerOnlyFile(file:string,contents:string){
  }catch(error){
   fs.rmSync(file,{force:true});
   throw new OwnerOnlyFileError(`Could not restrict ${file} to the current Windows user (${error instanceof Error?error.message:String(error)}). The one-time Admin password was not written. Run "npm run create-admin" from a local shell to get it on the console, and keep ADDRESS_DB_PATH in a folder only the service account can read.`);
- }finally{if(staging)fs.rmSync(staging,{recursive:true,force:true});}
+ }finally{
+  // Best effort: the folder is owner-only, and a cleanup error must not discard a password that was published.
+  if(staging)try{fs.rmSync(staging,{recursive:true,force:true});}catch(error){console.warn(`[auth] Could not remove ${staging}: ${error instanceof Error?error.message:String(error)}`);}
+ }
 }
 
 // Writes a secret readable only by the current OS account: mode 0600 on Linux/macOS, an explicit
