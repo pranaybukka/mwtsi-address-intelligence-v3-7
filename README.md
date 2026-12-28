@@ -20,7 +20,7 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:3000. On the first start for an existing or new database, sign in as **admin** with the temporary password **123456**. You must change it before opening data. Then use **Users and groups** to create accounts, assign roles/groups, create groups or import a Group list from CSV/XLSX. Read [credentials, roles and groups](docs/AUTH_ROLES_AND_GROUPS.md). Admins can upload/export and administer the workspace; Users can review/edit/pass/fail only their assigned Group.
+Open http://localhost:3000. On the first start for a new database the app creates the Admin **admin** with a random one-time password and writes it to `admin-bootstrap-password.txt` beside the database (`data/` by default, readable only by the OS account running the app); the server log shows the path. There is no fixed default password. Sign in with it and change it before opening data; the file is deleted after the change. To create or reset an Admin from the host, run `npm run create-admin -- [username]`, which prints a new one-time password. Automated setups can supply the one-time password with `MWTSI_BOOTSTRAP_ADMIN_PASSWORD` (12–128 characters). Then use **Users and groups** to create accounts, assign roles/groups, create groups or import a Group list from CSV/XLSX. Read [credentials, roles and groups](docs/AUTH_ROLES_AND_GROUPS.md). Admins can upload/export and administer the workspace; Users can review/edit/pass/fail only their assigned Group.
 
 Live translate provides real-time one-off entry and copy-ready output. The landing Dashboard summarizes review readiness and unique export coverage within your authorized data. Use Batch workspace or Review records to inspect a selected batch, or Upload addresses to start a new one.
 

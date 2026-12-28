@@ -85,7 +85,7 @@ npm start
 
 If you normally use development mode, restart with npm run dev instead. The installer already builds the production application, so a separate npm run build is not required. Do not run npm ci yourself for each patch: the updater decides whether dependencies need changing.
 
-6. Hard-refresh connected browsers. Sign in using your existing accounts. Only an installation upgraded from v1.10, before credentials existed, initializes the first admin / 123456 login and requires its password change; existing credentials are never reset by a patch.
+6. Hard-refresh connected browsers. Sign in using your existing accounts. Only an installation upgraded from v1.10, before credentials existed, initializes the first `admin` login, with a random one-time password written to `admin-bootstrap-password.txt` beside the database (owner-only; the server log shows the path), and requires its password change. If an earlier version left an Admin on the old `123456` default without changing it, the first start after the patch replaces that password with a new one-time password in the same file and revokes its sessions. Other existing credentials are never reset by a patch. Run `npm run create-admin -- [username]` on the host to create or reset an Admin if the file is lost.
 
 ## Future patches
 

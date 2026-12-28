@@ -20,7 +20,7 @@ test('batch export totals deduplicate repeated exports and Group/status/export-s
  await expect(page.getByTestId('export-coverage-remaining').locator('strong')).toHaveText('0');await expect(page.getByTestId('export-coverage-exported').locator('strong')).toHaveText('6');
  await page.getByLabel('Filter by Group',{exact:true}).selectOption('all');await page.getByLabel('Filter by export tracking',{exact:true}).selectOption('all');
  await expect(page.getByTestId('export-coverage-exported').locator('strong')).toHaveText('12');
- await expect(page.locator('.records-card tbody tr')).toHaveCount(12);await page.screenshot({path:'/workspace/work/export-coverage-v2-1.png'});
+ await expect(page.locator('.records-card tbody tr')).toHaveCount(12);await page.screenshot({path:test.info().outputPath('export-coverage-v2-1.png')});
 });
 test('Group users see only their export totals and keep upload/export restrictions',async({page,browser,baseURL})=>{
  const batch=await fixture(page);await run(page,batch.id,'group=Coverage%20B');

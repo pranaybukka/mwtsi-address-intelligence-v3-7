@@ -3,6 +3,7 @@ node_modules/
 *.tsbuildinfo
 .env*
 data/*.db*
+admin-bootstrap-password.txt
 data/uploads/
 attachments/
 playwright-report/

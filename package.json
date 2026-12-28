@@ -9,6 +9,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:seed": "tsx scripts/seed.ts",
+    "create-admin": "tsx scripts/create-admin.ts",
     "db:import": "tsx scripts/import-reference.ts",
     "regression": "tsx scripts/regression.ts",
     "samples": "tsx scripts/samples.ts",

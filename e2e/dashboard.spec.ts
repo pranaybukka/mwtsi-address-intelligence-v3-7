@@ -18,7 +18,7 @@ test('Admin filters completed totals, drills into ready/failed records and expor
  for(const mode of ['full','source-hybrid']){await page.getByLabel('Export format',{exact:true}).selectOption(mode);const href=await page.getByRole('link',{name:'Export workbook',exact:true}).getAttribute('href');const response=await page.request.get(href!);expect(response.status()).toBe(200);const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(await response.body() as never);expect(workbook.getWorksheet('Results')!.rowCount).toBe(4);}
  await page.getByRole('button',{name:'Dashboard',exact:true}).click();await page.getByRole('button',{name:`Open failed records in batch ${batch.id.slice(0,8)}`,exact:true}).click();await expect(page.locator('.records-card tbody tr')).toHaveCount(1);await expect(page.locator('.records-card tbody')).toContainText('DASHBOARD FAIL');
  await page.getByRole('button',{name:'Dashboard',exact:true}).click();await page.getByRole('button',{name:`Open leftToReview records in batch ${batch.id.slice(0,8)}`,exact:true}).click();await page.getByText('DASHBOARD PENDING',{exact:true}).click();await page.getByRole('button',{name:'Pass',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await page.getByRole('button',{name:'Dashboard',exact:true}).click();await count(page,'passed',2);await count(page,'leftToReview',0);await count(page,'readyForExport',4);
- await page.screenshot({path:'/workspace/work/dashboard-admin-v1-12-3.png',fullPage:true});
+ await page.screenshot({path:test.info().outputPath('dashboard-admin-v1-12-3.png'),fullPage:true});
 });
 test('User dashboard only exposes assigned-group totals/options and retains review-only permissions',async({page})=>{
  const {batch,group,other}=await fixture(page),username=`dash-user-${Date.now()}`,temporary='Dashboard-temporary-2026';
@@ -32,7 +32,7 @@ test('User dashboard only exposes assigned-group totals/options and retains revi
  await expect(page.getByRole('link',{name:'Export workbook',exact:true})).toHaveCount(0);expect((await page.request.get(`/api/batches/${batch.id}/export`)).status()).toBe(403);
  await page.getByRole('button',{name:'Dashboard',exact:true}).click();await page.getByRole('button',{name:`Open leftToReview records in batch ${batch.id.slice(0,8)}`,exact:true}).click();await expect(page.locator('.records-card tbody tr')).toHaveCount(1);
  await page.getByText('DASHBOARD PENDING',{exact:true}).click();await page.getByRole('button',{name:'Fail',exact:true}).click();await page.getByLabel('Reason',{exact:true}).fill('Cannot confirm the address');await page.getByRole('button',{name:'Confirm Fail',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await page.getByRole('button',{name:'Dashboard',exact:true}).click();await count(page,'failed',2);await count(page,'leftToReview',0);
- await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/workspace/work/dashboard-user-mobile-v1-12-3.png',fullPage:true});
+ await page.setViewportSize({width:390,height:844});await page.screenshot({path:test.info().outputPath('dashboard-user-mobile-v1-12-3.png'),fullPage:true});
  const fits=await page.locator('.review-progress').evaluate(element=>element.getBoundingClientRect().right<=window.innerWidth);expect(fits).toBe(true);
 });
 test('dashboard handles server errors and retries with explicit refresh',async({page})=>{
