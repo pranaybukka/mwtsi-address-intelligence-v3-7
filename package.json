@@ -14,6 +14,7 @@
     "regression": "tsx scripts/regression.ts",
     "samples": "tsx scripts/samples.ts",
     "test:e2e": "playwright test",
+    "test:e2e:dev": "playwright test --config playwright.dev.config.ts",
     "regression:names": "tsx scripts/name-regression.ts",
     "security:audit": "npm audit --audit-level=moderate",
     "reference:install": "tsx scripts/reference-install.ts",
