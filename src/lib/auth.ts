@@ -17,16 +17,32 @@ const dto=(u:UserRow):AuthUser=>({id:u.id,username:u.username,role:u.role,group:
 export const tokenHash=(s:string)=>createHash('sha256').update(s).digest('hex');
 export function authAudit(actor:AuthUser|null,action:string,target:string|null,detail=''){db().prepare('INSERT INTO auth_audit(at,actor_id,actor_username,action,target_id,detail) VALUES (?,?,?,?,?,?)').run(new Date().toISOString(),actor?.id??null,actor?.username??null,action,target,detail);}
 const LEGACY_DEFAULT_PASSWORD='123456';
+const DEFAULT_BOOTSTRAP_TTL_HOURS=24,MAX_BOOTSTRAP_TTL_HOURS=720,HOUR_MS=60*60*1000;
+// Invalid values fall back to the 24-hour default so a typo never disables expiry or blocks sign-in.
+export function bootstrapPasswordTtlMs(){
+ const raw=process.env.MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS?.trim();if(!raw)return DEFAULT_BOOTSTRAP_TTL_HOURS*HOUR_MS;
+ const hours=/^(\d+(\.\d*)?|\.\d+)$/.test(raw)?Number(raw):NaN;if(hours>0&&hours<=MAX_BOOTSTRAP_TTL_HOURS)return Math.round(hours*HOUR_MS);
+ console.warn(`[auth] Ignoring MWTSI_BOOTSTRAP_PASSWORD_TTL_HOURS="${raw}": use a number of hours above 0 and at most ${MAX_BOOTSTRAP_TTL_HOURS}. One-time passwords expire after ${DEFAULT_BOOTSTRAP_TTL_HOURS} hours.`);
+ return DEFAULT_BOOTSTRAP_TTL_HOURS*HOUR_MS;
+}
+function recordOneTimePassword(userId:string,hash:string){const expiresAt=Date.now()+bootstrapPasswordTtlMs();db().prepare('INSERT OR REPLACE INTO auth_one_time_passwords VALUES (?,?,?)').run(userId,hash,expiresAt);return expiresAt;}
+function assertOneTimePasswordCurrent(row:Pick<UserRow,'id'|'username'|'password_hash'>,now=Date.now()){
+ const pending=db().prepare('SELECT expires_at FROM auth_one_time_passwords WHERE user_id=? AND password_hash=?').get(row.id,row.password_hash) as {expires_at:number}|undefined;
+ if(!pending||now<pending.expires_at)return;
+ removeBootstrapSecret(row.username);authAudit(null,'ONE_TIME_PASSWORD_EXPIRED',row.id);
+ throw new AccessError('This one-time password has expired. Ask the host operator to run npm run create-admin for a new one.',401);
+}
 export function bootstrapSecretPath(){const file=process.env.ADDRESS_DB_PATH||path.join(process.cwd(),'data','address.db');return file===':memory:'?null:path.join(path.dirname(path.resolve(file)),'admin-bootstrap-password.txt');}
 function bootstrapPassword(){const supplied=process.env.MWTSI_BOOTSTRAP_ADMIN_PASSWORD;if(supplied===undefined||supplied==='')return {password:randomBytes(18).toString('base64url'),supplied:false};validatePassword(supplied);return {password:supplied,supplied:true};}
 const hashSync=(password:string)=>{const salt=randomBytes(16).toString('hex');return 'scrypt$'+salt+'$'+scryptSync(password,salt,64,options).toString('hex');};
 function matchesSync(password:string,hash:string){const [,salt,hex]=hash.split('$');if(!salt||!hex)return false;const key=scryptSync(password,salt,64,options);const expected=Buffer.from(hex,'hex');return expected.length===key.length&&timingSafeEqual(expected,key);}
-function publishBootstrapSecret(username:string,secret:{password:string;supplied:boolean}){
- if(secret.supplied){console.warn(`[auth] Admin "${username}" requires a password change; its one-time password is MWTSI_BOOTSTRAP_ADMIN_PASSWORD.`);return;}
+function publishBootstrapSecret(username:string,secret:{password:string;supplied:boolean},expiresAt:number){
+ const expires=new Date(expiresAt).toISOString();
+ if(secret.supplied){console.warn(`[auth] Admin "${username}" requires a password change; its one-time password is MWTSI_BOOTSTRAP_ADMIN_PASSWORD and expires at ${expires}.`);return;}
  const file=bootstrapSecretPath();
- if(!file){console.warn(`[auth] One-time password for Admin "${username}": ${secret.password} (change it at first sign-in).`);return;}
- fs.writeFileSync(file,`username: ${username}\npassword: ${secret.password}\n`,{mode:0o600});fs.chmodSync(file,0o600);
- console.warn(`[auth] One-time password for Admin "${username}" written to ${file} (owner-only). Sign in and change it; the file is removed after the change.`);
+ if(!file){console.warn(`[auth] One-time password for Admin "${username}": ${secret.password} (expires at ${expires}; change it at first sign-in).`);return;}
+ fs.writeFileSync(file,`username: ${username}\npassword: ${secret.password}\nexpires: ${expires}\n`,{mode:0o600});fs.chmodSync(file,0o600);
+ console.warn(`[auth] One-time password for Admin "${username}" written to ${file} (owner-only, expires at ${expires}). Sign in and change it; the file is removed after the change.`);
 }
 export function removeBootstrapSecret(username:string){const file=bootstrapSecretPath();if(!file)return;try{const owner=/^username: (.*)$/m.exec(fs.readFileSync(file,'utf8'))?.[1];if(owner?.toLowerCase()===username.toLowerCase())fs.rmSync(file,{force:true});}catch{}}
 function retireLegacyDefaultPassword(){
@@ -35,32 +51,34 @@ function retireLegacyDefaultPassword(){
   if(db().prepare("SELECT value FROM metadata WHERE key='auth-default-password-retired'").get())return;
   const rows=db().prepare("SELECT id,username,password_hash FROM auth_users WHERE role='Admin' AND must_change=1").all() as Pick<UserRow,'id'|'username'|'password_hash'>[];
   for(const row of rows){if(!matchesSync(LEGACY_DEFAULT_PASSWORD,row.password_hash))continue;const secret=bootstrapPassword();
-   db().prepare('UPDATE auth_users SET password_hash=? WHERE id=?').run(hashSync(secret.password),row.id);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(row.id);
-   authAudit(null,'DEFAULT_PASSWORD_RETIRED',row.id);publishBootstrapSecret(row.username,secret);}
+   const hash=hashSync(secret.password);
+   db().prepare('UPDATE auth_users SET password_hash=? WHERE id=?').run(hash,row.id);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(row.id);
+   authAudit(null,'DEFAULT_PASSWORD_RETIRED',row.id);publishBootstrapSecret(row.username,secret,recordOneTimePassword(row.id,hash));}
   db().prepare("INSERT INTO metadata(key,value) VALUES ('auth-default-password-retired','1')").run();
  }).immediate();
 }
 export function initializeAuth(){
  if(!db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())db().transaction(()=>{
   if(db().prepare("SELECT value FROM metadata WHERE key='auth-initialized'").get())return;
-  const secret=bootstrapPassword(),id=randomUUID();
-  db().prepare('INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(id,'admin',hashSync(secret.password),'Admin',new Date().toISOString());
+  const secret=bootstrapPassword(),id=randomUUID(),hash=hashSync(secret.password);
+  db().prepare('INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(id,'admin',hash,'Admin',new Date().toISOString());
   db().prepare("INSERT INTO metadata(key,value) VALUES ('auth-initialized','1')").run();
   db().prepare("INSERT OR IGNORE INTO metadata(key,value) VALUES ('auth-default-password-retired','1')").run();
-  authAudit(null,'BOOTSTRAP_ADMIN_CREATED',id);publishBootstrapSecret('admin',secret);
+  authAudit(null,'BOOTSTRAP_ADMIN_CREATED',id);publishBootstrapSecret('admin',secret,recordOneTimePassword(id,hash));
  }).immediate();
  retireLegacyDefaultPassword();
 }
 export function resetAdminBootstrap(username='admin'){
  const name=username.trim().toLowerCase();if(!/^[a-z0-9._-]{1,64}$/.test(name))throw new AccessError('Usernames accept 1-64 letters, numbers, dots, underscores or hyphens',400);
- initializeAuth();const password=randomBytes(18).toString('base64url');
- db().transaction(()=>{
+ initializeAuth();const password=randomBytes(18).toString('base64url'),hash=hashSync(password);
+ const expiresAt=db().transaction(()=>{
   const row=db().prepare('SELECT id FROM auth_users WHERE username=? COLLATE NOCASE').get(name) as {id:string}|undefined;const id=row?.id??randomUUID();
-  if(row)db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',group_name=NULL,must_change=1,active=1 WHERE id=?").run(hashSync(password),id);
-  else db().prepare("INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,'Admin',?)").run(id,name,hashSync(password),new Date().toISOString());
+  if(row)db().prepare("UPDATE auth_users SET password_hash=?,role='Admin',group_name=NULL,must_change=1,active=1 WHERE id=?").run(hash,id);
+  else db().prepare("INSERT INTO auth_users(id,username,password_hash,role,created_at) VALUES (?,?,?,'Admin',?)").run(id,name,hash,new Date().toISOString());
   db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(id);db().prepare('DELETE FROM auth_login_attempts WHERE username=?').run(name);authAudit(null,'ADMIN_RESET_BY_CLI',id);
+  return recordOneTimePassword(id,hash);
  }).immediate();
- return {username:name,password};
+ return {username:name,password,expiresAt};
 }
 export function validatePassword(value:unknown):asserts value is string {if(typeof value!=='string'||value.length<12||value.length>128)throw new AccessError('Use a password of 12 to 128 characters',400);}
 export async function hashPassword(password:string){const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64,options) as Buffer;return 'scrypt$'+salt+'$'+key.toString('hex');}
@@ -78,7 +96,7 @@ export async function login(username:unknown,password:unknown){
  const row=db().prepare('SELECT * FROM auth_users WHERE username=? COLLATE NOCASE').get(name) as UserRow|undefined;
  // Always perform password derivation, including unknown accounts.
  const dummy=db().prepare("SELECT password_hash FROM auth_users WHERE role='Admin' LIMIT 1").get() as {password_hash:string};
- const correct=await matches(password,row?.password_hash??dummy.password_hash);
+ const correct=await matches(password,row?.password_hash??dummy.password_hash);if(correct&&row?.active)assertOneTimePasswordCurrent(row);
  if(!row||!row.active||!correct){
   db().prepare('INSERT INTO auth_login_attempts VALUES (?,1,?) ON CONFLICT(username) DO UPDATE SET failures=CASE WHEN ?-window_start>=900000 THEN 1 ELSE failures+1 END,window_start=CASE WHEN ?-window_start>=900000 THEN ? ELSE window_start END').run(name,now,now,now,now);
   throw new AccessError('Invalid username or password',401);
@@ -95,8 +113,8 @@ export function withAuth<R extends Request,C>(handler:(request:R,context:C,user:
   const response=await handler(request as R,context as C,user);response.headers.set('Cache-Control','private, no-store');response.headers.set('Vary','Cookie');return response;
  }catch(error){return authError(error);}
  };}
-export async function changePassword(user:AuthUser,current:unknown,password:unknown){validatePassword(password);if(typeof current!=='string'||current.length>128)throw new AccessError('Current password is incorrect',400);const row=db().prepare('SELECT * FROM auth_users WHERE id=?').get(user.id) as UserRow;
- if(!await matches(current,row.password_hash))throw new AccessError('Current password is incorrect',400);if(await matches(password,row.password_hash))throw new AccessError('Choose a different password',400);const hash=await hashPassword(password);
+export async function changePassword(user:AuthUser,current:unknown,password:unknown){validatePassword(password);if(typeof current!=='string'||current.length>128)throw new AccessError('Current password is incorrect',400);const row=db().prepare('SELECT * FROM auth_users WHERE id=?').get(user.id) as UserRow;assertOneTimePasswordCurrent(row);
+ if(!await matches(current,row.password_hash))throw new AccessError('Current password is incorrect',400);if(await matches(password,row.password_hash))throw new AccessError('Choose a different password',400);const hash=await hashPassword(password);assertOneTimePasswordCurrent(row);
  const session=db().transaction(()=>{const changed=db().prepare('UPDATE auth_users SET password_hash=?,must_change=0 WHERE id=? AND password_hash=? AND active=1').run(hash,user.id,row.password_hash);if(!changed.changes)throw new AccessError('Account changed. Sign in again.',409);db().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);authAudit(user,'PASSWORD_CHANGED',user.id);return issueSession(user.id);})();
  removeBootstrapSecret(row.username);return session;
 }
