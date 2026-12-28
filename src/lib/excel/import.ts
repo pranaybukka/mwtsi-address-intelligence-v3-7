@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import {loadWorkbook} from './load';
+import {validateWorkbookArchive} from './archive';
 import {AddressInput,ImportMetadata} from '../domain';
 import {MAIN_COLUMNS,suggestKeyColumn} from '../source';
 export const ORP_COLUMNS=MAIN_COLUMNS.map(field=>'ORP_'+field);
@@ -16,10 +17,7 @@ export async function readUploadWorkbook(buffer:Buffer,filename:string){
  let stage='ARCHIVE_VALIDATION';
  try{
  if(buffer.length>UPLOAD_LIMIT)throw Error('Workbook exceeds 20 MB');
- if(buffer[0]!==0x50||buffer[1]!==0x4b)throw Error('Invalid Excel workbook signature');
- // Inspect ZIP central-directory advertised expansion before ExcelJS decompresses.
- let expanded=0,entries=0;for(let i=0;i<buffer.length-46;i++){if(buffer.readUInt32LE(i)===0x02014b50){entries++;expanded+=buffer.readUInt32LE(i+24);const n=buffer.readUInt16LE(i+28);const name=buffer.subarray(i+46,i+46+n).toString();if(/vbaProject|externalLinks\//i.test(name))throw Error('Macros and external links are unsupported');i+=45+n+buffer.readUInt16LE(i+30)+buffer.readUInt16LE(i+32);}}
- if(!entries||expanded>150*1024*1024||entries>10000)throw Error('Workbook archive expansion exceeds safe limits');
+ await validateWorkbookArchive(buffer);
  stage='EXCEL_PARSE';
  const workbook=await loadWorkbook(buffer);
  return workbook;

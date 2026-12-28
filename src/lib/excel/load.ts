@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 /** ExcelJS 4.4 expects unprefixed SpreadsheetML elements. Normalize only prefixes
  * explicitly bound to the standard SpreadsheetML namespace; source values unchanged.
- * Call only after archive expansion validation in importWorkbook for untrusted files.
+ * Call only after validateWorkbookArchive (readUploadWorkbook) for untrusted files.
  */
 export async function loadWorkbook(buffer:Buffer){const zip=await JSZip.loadAsync(buffer);let changed=false;
  for(const [name,entry]of Object.entries(zip.files)){if((!name.endsWith('.xml')&&!name.endsWith('.rels'))||entry.dir)continue;let xml=await entry.async('string');const prefixes=[...xml.matchAll(/xmlns:([\w]+)=["']http:\/\/schemas.openxmlformats.org\/spreadsheetml\/2006\/main["']/g)].map(m=>m[1]);
