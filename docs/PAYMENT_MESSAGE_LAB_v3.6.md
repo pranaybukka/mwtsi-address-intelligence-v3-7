@@ -62,6 +62,24 @@ The original v3.5.1 updater verifies Ed25519 release signatures. Its public trus
 
 The separate **v3.6 signing preparation kit** contains a verified v3.5.1 source baseline and instructions for generating a matching patch locally with your original signing key and the existing `scripts/create-patch.mjs`. It never asks you to upload the private key. That builder verifies that the key matches `scripts/update-key.pem` and emits the normal signed `.mwtpatch` consumed by your updater. Do not replace the trust key or disable signature verification to install this integration. Without the original key, use the full-source upgrade procedure above.
 
+## Asset integrity and line endings
+
+`src/payment-lab/asset-manifest.json` pins every file under `src/payment-lab/assets/` by exact size and SHA-256. The asset route rereads the file on each request, rejects it with HTTP 500 if the bytes differ from the manifest, and sends `Content-Length` from the verified bytes.
+
+`.gitattributes` marks `src/payment-lab/assets/**` as `-text`, so Git never converts line endings for these files regardless of `core.autocrlf`. Windows and Linux checkouts therefore contain the committed bytes. `-text` is used rather than `eol=lf` because the manifest pins exact bytes, including binary files such as `xmllint.wasm` and the BIC JSON; `-text` stores and restores them unchanged instead of rewriting them. The five ISO 20022 XSDs are the official iso20022.org downloads, byte for byte, with their original CRLF line endings. Their SHA-256 must equal the trusted hash in `schemas/sources.json`; do not change those hashes, and do not convert the files to LF.
+
+There is no manifest generator script. After changing an asset, update its `bytes` and `sha256` in the manifest from the committed file, then run `npx vitest run tests/payment-lab.test.ts`. The test fails if any asset is unlisted, differs from its manifest entry, is not covered by the `-text` rule, or if an XSD no longer matches its `sources.json` hash.
+
+When an existing checkout made with `core.autocrlf=true` (the Git for Windows default) pulls this rule, Git writes the XSDs with their committed CRLF bytes. Other text assets checked out earlier keep their converted CRLF copies, so `git status` lists them as modified and the route refuses to serve them. Commit or stash any local asset edits, then re-check out the assets from the repository root:
+
+```
+rm -r src/payment-lab/assets        # PowerShell: Remove-Item -Recurse src/payment-lab/assets
+git checkout -- src/payment-lab/assets
+npx vitest run tests/payment-lab.test.ts
+```
+
+Afterwards `git status` should list no assets, and `git ls-files --eol src/payment-lab/assets/schemas` should show `i/crlf w/crlf attr/-text` for each XSD. Do not use `git add --renormalize` for this: with `-text` it stages the converted working copies instead of restoring the committed bytes.
+
 ## Verification
 
 - TypeScript and production Next.js build passed.
