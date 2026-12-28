@@ -3,11 +3,17 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {warmRecordIndex} from '../src/db/record-index';
 import {registerRuntime} from './patch-runtime.mjs';
+import {parseProxyConfig} from '../src/lib/trusted-proxies';
 
 async function main(){
+ const mode=process.argv[2]==='dev'?'dev':'start';
+ const {loadEnvConfig,resetEnv}=await import('@next/env');
+ // Validate with the .env files Next will load, then restore the supervisor's own environment.
+ loadEnvConfig(process.cwd(),mode==='dev',{info(){},error(){}});
+ // Silent here: the web server's instrumentation hook logs any warning.
+ try{parseProxyConfig(process.env,()=>{});}finally{resetEnv();}
  await registerRuntime(process.cwd(),'supervisor');
  warmRecordIndex();
- const mode=process.argv[2]==='dev'?'dev':'start';
  let stopping=false;let worker:ReturnType<typeof spawn>;let restart:ReturnType<typeof setTimeout>|undefined;
  function startWorker(){
   worker=spawn(process.execPath,['--import','tsx',path.join(process.cwd(),'scripts/worker.ts')],{stdio:'inherit',env:process.env});
