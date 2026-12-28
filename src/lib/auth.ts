@@ -128,7 +128,15 @@ export async function login(username:unknown,password:unknown,client:string|null
  const user=dto(fresh);authAudit(user,'LOGIN',user.id);return {user,token:issueSession(user.id)};
 }
 export function cookieValue(token:string,request:Request,clear=false){const secure=process.env.ADDRESS_SECURE_COOKIES==='true'||new URL(request.url).protocol==='https:';return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${clear?0:SESSION_MS/1000}${secure?'; Secure':''}`;}
-export function authError(error:unknown){const known=error instanceof AccessError;return Response.json({error:known?error.message:'The request could not be completed',...(known&&error.message==='Cross-origin request rejected'?{code:'SERVER_PROCESSING_FAILED',stage:'ORIGIN_VALIDATION'}:{})},{status:known?error.status:500,headers:{'Cache-Control':'no-store'}});}
+export function authError(error:unknown){const known=error instanceof AccessError;if(!known)return unexpectedError(error);return Response.json({error:error.message,...(error.message==='Cross-origin request rejected'?{code:'SERVER_PROCESSING_FAILED',stage:'ORIGIN_VALIDATION'}:{})},{status:error.status,headers:{'Cache-Control':'no-store'}});}
+function unexpectedError(error:unknown){
+ const requestId=randomUUID(),code=error instanceof Error&&'code' in error&&typeof error.code==='string'?error.code:'UNEXPECTED_ERROR',busy=code.startsWith('SQLITE_BUSY');
+ const diagnostics:Record<string,unknown>={event:'api_request_failed',requestId,code,errorType:error instanceof Error?error.name:typeof error};
+ // Do not log messages, request bodies or record values; the code and request ID identify the failure.
+ if(process.env.NODE_ENV!=='production')diagnostics.frames=error instanceof Error?error.stack?.split('\n').filter(line=>/^\s+at\s/.test(line)):[];
+ console.error(diagnostics);
+ return Response.json({error:busy?'The database is busy. Try again in a moment.':'The request could not be completed',requestId},{status:busy?503:500,headers:{'Cache-Control':'no-store',...(busy?{'Retry-After':'1'}:{})}});
+}
 export function withAuth<R extends Request,C>(handler:(request:R,context:C,user:AuthUser)=>Promise<Response>,adminOnly=false,allowPasswordChange=false,entitlement?:WorkspaceEntitlement){return async(request?:R,context?:C)=>{
  try{const user=await currentUser();if(!user)throw new AccessError('Sign in required',401);if(user.mustChangePassword&&!allowPasswordChange)throw new AccessError('Change your password before continuing',403);if(adminOnly&&user.role!=='Admin')throw new AccessError('Administrator access required');
   if(entitlement)assertEntitlement(user,entitlement);
