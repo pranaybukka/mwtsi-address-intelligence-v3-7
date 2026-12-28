@@ -17,6 +17,7 @@ import {POST as logout} from '../src/app/api/auth/logout/route';
 import {POST as create,GET as users} from '../src/app/api/admin/users/route';
 import {PATCH as update,DELETE as remove} from '../src/app/api/admin/users/[id]/route';
 import {POST as importGroups} from '../src/app/api/admin/groups/import/route';
+import {POST as manageReference} from '../src/app/api/reference/manage/route';
 const SECRET='Review-password-2026';
 let admin:AuthUser,adminToken:string,originalHash:string;
 function cookie(token?:string){vi.mocked(cookies).mockResolvedValue({get:(name:string)=>name==='mwtsi-session'&&token?{value:token}:undefined} as never);}
@@ -77,3 +78,4 @@ it('uses Secure cookies for HTTPS and allows sign-in after the failed-login wind
 });
 
 it('preserves a full mixed-case username longer than initials on single and bulk decisions',async()=>{const mixed=sample(),reviewer=await user(),username='Reviewer.MixedCase.'+'x'.repeat(45);await saveUser(admin,reviewer.user.id,{username,role:'User',group:'Group A',active:true});const token=issueSession(reviewer.user.id);cookie(token);const response=await review(req('/api/records/id',{action:'FAIL',reason:'Needs verification',reviewer:'forged',initials:'ZZ',version:0},'PATCH'),ctx(mixed.records[0].id));expect(response.status).toBe(200);expect((await response.json()).reviews.at(-1)).toMatchObject({reviewer:username,actorUsername:username,actorId:reviewer.user.id});const another=sample();const passed=await accept(req('/api/batches/id/accept',{action:'PASS',reviewer:'forged',initials:'ZZ',selection:[{id:another.records[0].id,version:0}]}),ctx(another.id));expect(passed.status).toBe(200);const event=(await passed.json()).records[0].reviews.at(-1);expect(event).toMatchObject({reviewer:username,actorUsername:username,actorId:reviewer.user.id});expect(event.initials).toBeUndefined();});
+it('records the signed-in Admin as reference actor, ignoring a client-supplied actor',async()=>{const response=await manageReference(req('/api/reference/manage',{action:'stage-offline',actor:'someone-else',reason:'Audit attribution check'}));expect(response.status).toBe(202);const {id}=await response.json();expect((db().prepare('SELECT actor FROM reference_tasks WHERE id=?').get(id) as {actor:string}).actor).toBe(admin.username);const audit=db().prepare('SELECT actor FROM reference_audit WHERE detail LIKE ?').all('%'+id+'%') as {actor:string}[];expect(audit.length).toBeGreaterThan(0);expect(audit.every(a=>a.actor===admin.username)).toBe(true);db().prepare('DELETE FROM reference_tasks WHERE id=?').run(id);});
