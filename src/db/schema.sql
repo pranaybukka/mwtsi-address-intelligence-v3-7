@@ -22,8 +22,8 @@ CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,filename TEXT NOT NULL,statu
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status,lease_until);
 CREATE TABLE IF NOT EXISTS job_rows(job_id TEXT NOT NULL,position INTEGER NOT NULL,source TEXT NOT NULL,PRIMARY KEY(job_id,position));
 CREATE TABLE IF NOT EXISTS reference_versions(id TEXT PRIMARY KEY,snapshot_id TEXT NOT NULL,file_path TEXT NOT NULL,manifest TEXT NOT NULL,validated INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS reference_tasks(id TEXT PRIMARY KEY,action TEXT NOT NULL,status TEXT NOT NULL,version_id TEXT,actor TEXT NOT NULL,reason TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,message TEXT NOT NULL DEFAULT '',lease_owner TEXT,lease_until INTEGER);
-CREATE TABLE IF NOT EXISTS reference_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,version_id TEXT,reason TEXT NOT NULL,detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reference_tasks(id TEXT PRIMARY KEY,action TEXT NOT NULL,status TEXT NOT NULL,version_id TEXT,actor TEXT NOT NULL,reason TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,message TEXT NOT NULL DEFAULT '',lease_owner TEXT,lease_until INTEGER,actor_id TEXT);
+CREATE TABLE IF NOT EXISTS reference_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,version_id TEXT,reason TEXT NOT NULL,detail TEXT NOT NULL,actor_id TEXT);
 
 CREATE TABLE IF NOT EXISTS batch_settings(batch_id TEXT PRIMARY KEY,payload TEXT NOT NULL);
 
